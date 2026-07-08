@@ -41,7 +41,8 @@ const hooks = {
 // Copy node_modules from the host into the worktree before each sandbox
 // starts. Avoids a full npm install from scratch; the hook above handles
 // platform-specific binaries and any packages added since the last copy.
-const copyToWorktree = ["node_modules"];
+// Also copy beads over too
+const copyToWorktree = ["node_modules", ".beads"];
 
 const opus4_6 = "claude-opus-4-6";
 const opus4_8 = "claude-opus-4-8";
