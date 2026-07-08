@@ -79,7 +79,7 @@ for (let iteration = 1; iteration <= MAX_ITERATIONS; iteration++) {
     const implement = await sandbox.run({
       name: "implementer",
       maxIterations: 1,
-      agent: sandcastle.claudeCode("claude-opus-4-8"),
+      agent: sandcastle.claudeCode("claude-opus-4-6"),
       promptFile: "./.sandcastle/implement-prompt.md",
     });
 
@@ -93,6 +93,18 @@ for (let iteration = 1; iteration <= MAX_ITERATIONS; iteration++) {
     console.log(`\nImplementation complete on branch: ${branch}`);
     console.log(`Commits: ${implement.commits.length}`);
 
+    // build sanity check
+    // const build = await sandbox.exec("npm run build");
+    // if (build.exitCode !== 0) {
+    //   throw new Error(`Build failed:\n${build.stdout}\n${build.stderr}`);
+    // }
+
+    // // test check, to ensure everything still passes here, hard fail otherwise
+    // const tests = await sandbox.exec("npm test");
+    // if (tests.exitCode !== 0) {
+    //   throw new Error(`Tests failed:\n${tests.stdout}\n${tests.stderr}`);
+    // } 
+
     // -----------------------------------------------------------------------
     // Phase 2: Review
     //
@@ -103,7 +115,7 @@ for (let iteration = 1; iteration <= MAX_ITERATIONS; iteration++) {
     await sandbox.run({
       name: "reviewer",
       maxIterations: 1,
-      agent: sandcastle.claudeCode("claude-opus-4-8"),
+      agent: sandcastle.claudeCode("claude-opus-4-6"),
       promptFile: "./.sandcastle/review-prompt.md",
       promptArgs: {
         BRANCH: branch,

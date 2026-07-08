@@ -12,6 +12,11 @@
 - Use PascalCase for classes and types
 - Prefer named exports over default exports
 - All functions must be well documented with JSDoc headers
+- Always use strict equality (`eqeqeq: error`)
+- Avoid `any` types (`no-explicit-any: warn`) — prefer proper types or `unknown`
+- Unused variables are errors — prefix with `_` to suppress (e.g. `_unused`)
+- Use `const` by default
+- Do not leave commented-out code or TODO comments in committed code
 
 ## Testing
 
@@ -23,6 +28,8 @@
 
 - Keep modules focused on a single responsibility
 - Prefer composition over inheritance
+- Node.js (see `.nvmrc` for current version)
+- ESM modules (`"type": "module"`) with strict TypeScript (`"strict": true`)
 
 ## Documentation
 
