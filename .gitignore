@@ -4,3 +4,10 @@
 *.db
 .beads-credential-key
 .beads/proxieddb/
+
+.env*
+
+node_modules/
+
+# Don't track beads in this project (local-only issue tracking)
+.beads/

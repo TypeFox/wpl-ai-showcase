@@ -1,7 +1,0 @@
-{
-  "database": "dolt",
-  "backend": "dolt",
-  "dolt_mode": "embedded",
-  "dolt_database": "warehouse_robotics_sim",
-  "project_id": "9c79a52a-e924-4d77-9fc4-250b6be46be9"
-}
