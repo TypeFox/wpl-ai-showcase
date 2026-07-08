@@ -30,7 +30,7 @@ import { docker } from "@ai-hero/sandcastle/sandboxes/docker";
 
 // Maximum number of implement→review cycles to run before stopping.
 // Each cycle works on one issue. Raise this to process more issues per run.
-const MAX_ITERATIONS = 10;
+const MAX_ITERATIONS = 1;
 
 // Hooks run inside the sandbox before the agent starts each iteration.
 // npm install ensures the sandbox always has fresh dependencies.
@@ -43,6 +43,9 @@ const hooks = {
 // platform-specific binaries and any packages added since the last copy.
 const copyToWorktree = ["node_modules"];
 
+const opus4_6 = "claude-opus-4-6";
+const opus4_8 = "claude-opus-4-8";
+
 // ---------------------------------------------------------------------------
 // Main loop
 // ---------------------------------------------------------------------------
@@ -51,7 +54,7 @@ for (let iteration = 1; iteration <= MAX_ITERATIONS; iteration++) {
   console.log(`\n=== Iteration ${iteration}/${MAX_ITERATIONS} ===\n`);
 
   // Generate a unique branch name for this iteration.
-  const branch = `sandcastle/sequential-reviewer/${Date.now()}`;
+  const branch = `sandcastle-ralph/${Date.now()}`;
 
   // Create a single sandbox that both the implementer and reviewer share.
   // This gives both agents a real, named branch that persists across phases.
@@ -79,7 +82,7 @@ for (let iteration = 1; iteration <= MAX_ITERATIONS; iteration++) {
     const implement = await sandbox.run({
       name: "implementer",
       maxIterations: 1,
-      agent: sandcastle.claudeCode("claude-opus-4-6"),
+      agent: sandcastle.claudeCode(opus4_8),
       promptFile: "./.sandcastle/implement-prompt.md",
     });
 
@@ -100,10 +103,10 @@ for (let iteration = 1; iteration <= MAX_ITERATIONS; iteration++) {
     // }
 
     // // test check, to ensure everything still passes here, hard fail otherwise
-    // const tests = await sandbox.exec("npm test");
-    // if (tests.exitCode !== 0) {
-    //   throw new Error(`Tests failed:\n${tests.stdout}\n${tests.stderr}`);
-    // } 
+    const tests = await sandbox.exec("npm test");
+    if (tests.exitCode !== 0) {
+      throw new Error(`Tests failed:\n${tests.stdout}\n${tests.stderr}`);
+    } 
 
     // -----------------------------------------------------------------------
     // Phase 2: Review
@@ -115,7 +118,7 @@ for (let iteration = 1; iteration <= MAX_ITERATIONS; iteration++) {
     await sandbox.run({
       name: "reviewer",
       maxIterations: 1,
-      agent: sandcastle.claudeCode("claude-opus-4-6"),
+      agent: sandcastle.claudeCode(opus4_6),
       promptFile: "./.sandcastle/review-prompt.md",
       promptArgs: {
         BRANCH: branch,
