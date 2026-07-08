@@ -6,9 +6,10 @@ human-readable policy DSL to change how a fleet of robots behaves — with every
 edit gated by a real language server, and the results visible in a 3D
 simulation.
 
-> **Status:** early setup. The design of record is complete
-> (see [`IMPL-PART-2-RESOLVED.md`](./IMPL-PART-2-RESOLVED.md)); the source tree
-> is currently a stub while the foundation is being laid.
+> **Status:** foundation laid. The end-to-end app scaffold is in place
+> (Electron + React + Vite + TypeScript + Monaco + WebGPU + Langium); the sim,
+> DSL, and AI loop are being filled in slice by slice against the design of
+> record (see [`IMPL-PART-2-RESOLVED.md`](./IMPL-PART-2-RESOLVED.md)).
 
 ## The Idea
 
@@ -105,21 +106,36 @@ reliability is model-independent.
 
 ## Getting Started
 
-> The build is not yet wired up. Once the app scaffolding lands, this section
-> will cover install/run/build commands.
+Requires Node.js (see [`.nvmrc`](./.nvmrc)).
 
 ```bash
-npm install
+npm install        # install dependencies
+npm run dev        # launch the Electron app (two-pane shell)
+npm run build      # generate the DSL parser, typecheck, and bundle all processes
+npm test           # run the vitest suite
+npm run lint       # run eslint
 ```
+
+`npm run dev` opens the two-pane shell: the left AI/control panel and the right
+tabbed surface toggling between the 3D simulation (a WebGPU canvas) and the
+Monaco policy editor. The sim, DSL semantics, and AI loop are placeholders at
+this stage — the scaffold establishes the seams every later slice plugs into.
 
 ## Project Layout
 
-| Path                       | What it is                                          |
-| -------------------------- | --------------------------------------------------- |
-| `src/`                     | Application source (currently a stub)               |
-| `IMPL-PART-2-RESOLVED.md`  | **Design of record** — the resolved Slot 2 design   |
-| `IMPL-PART-2.md`           | Original rough dictation (superseded, kept for ref) |
-| `CLAUDE.md`                | Instructions for AI coding agents on this project   |
+| Path                       | What it is                                                   |
+| -------------------------- | ------------------------------------------------------------ |
+| `src/main/`                | Electron main process (window creation, app lifecycle)       |
+| `src/preload/`             | Preload bridge exposing a minimal API to the renderer        |
+| `src/renderer/`            | React renderer — the two-pane shell, components, shell logic |
+| `src/language/`            | Langium policy DSL — grammar, services, generated parser     |
+| `electron.vite.config.ts`  | electron-vite config wiring the main/preload/renderer builds |
+| `langium-config.json`      | Langium generator config (grammar → parser/AST)              |
+| `test/`                    | vitest suite (shell, tab logic, DSL toolchain)               |
+| `docs/`                    | Technical docs; `docs/adr/` holds the decision records       |
+| `IMPL-PART-2-RESOLVED.md`  | **Design of record** — the resolved Slot 2 design            |
+| `IMPL-PART-2.md`           | Original rough dictation (superseded, kept for ref)          |
+| `CLAUDE.md`                | Instructions for AI coding agents on this project            |
 
 ## Development
 

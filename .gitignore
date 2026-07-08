@@ -9,5 +9,11 @@
 
 node_modules/
 
+# build output
+out/
+dist/
+.vite/
+coverage/
+
 # Don't track beads in this project (local-only issue tracking)
 .beads/

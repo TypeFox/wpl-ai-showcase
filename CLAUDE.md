@@ -99,18 +99,46 @@ A decision not covered by an existing ADR that meets the bar in `docs/adr/index.
 
 ## Build & Test
 
-_Add your build and test commands here_
-
 ```bash
-# Example:
-# npm install
-# npm test
+npm install         # install dependencies (Node version pinned in .nvmrc)
+npm run dev         # launch the Electron app in development
+npm run build       # lang:generate + typecheck + electron-vite build (all processes)
+npm test            # vitest (a pretest hook regenerates the DSL parser first)
+npm run lint        # eslint (flat config, typescript-eslint)
+npm run typecheck   # tsc --noEmit across the renderer/lang and node tsconfigs
+npm run lang:generate  # regenerate the Langium parser/AST from the grammar
 ```
+
+The generated Langium code under `src/language/generated/` is committed so the
+tests and typecheck run standalone; `lang:generate` regenerates it and runs
+before both `build` and `test`.
 
 ## Architecture Overview
 
-_Add a brief overview of your project architecture_
+An Electron desktop app in a single TypeScript stack (see ADR-0002, ADR-0003):
+
+- **`src/main/`** — Electron main process: creates the window and loads the
+  renderer (dev server URL in development, bundled HTML in production).
+- **`src/preload/`** — context-isolated bridge exposing a minimal API to the
+  renderer.
+- **`src/renderer/`** — React app. The shell is two-pane (ADR-0016): a left
+  AI/control panel and a right tabbed surface that shows the 3D WebGPU sim
+  **or** the Monaco policy editor, one at a time, with a metrics overlay pinned
+  over the sim only. Pure UI state logic (the tab machine) lives in
+  `renderer/src/shell/` so it is unit-testable without a DOM.
+- **`src/language/`** — the Langium policy DSL. `policy.langium` is the grammar
+  (a stub for now); `langium generate` emits the parser/AST into `generated/`;
+  `policy-module.ts` assembles the Langium services. Custom validation and the
+  hand-rolled type checker (ADR-0005, ADR-0006) layer in via `PolicyModule`.
+
+The build is driven by **electron-vite** (`electron.vite.config.ts`), which runs
+three separate builds — main, preload, and the React renderer — with Vite.
 
 ## Conventions & Patterns
 
-_Add your project-specific conventions here_
+- Coding standards live in `.sandcastle/CODING_STANDARDS.md` — strict TypeScript,
+  named exports, JSDoc on public functions, `eqeqeq`, no `any`, curly braces on
+  every `if`, `for..of` over `.forEach`.
+- Keep pure logic (state machines, transforms) out of `.tsx` components so it is
+  directly testable; components stay thin.
+- Respect the ADRs in `docs/adr/` before changing anything they cover.

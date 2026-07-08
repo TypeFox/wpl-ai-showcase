@@ -1,0 +1,11 @@
+{
+  "projectName": "Policy",
+  "languages": [
+    {
+      "id": "policy",
+      "grammar": "src/language/policy.langium",
+      "fileExtensions": [".policy", ".dsl"]
+    }
+  ],
+  "out": "src/language/generated"
+}
