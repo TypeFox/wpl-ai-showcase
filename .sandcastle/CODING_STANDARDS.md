@@ -1,20 +1,23 @@
 # Coding Standards
 
-Warehouse Robotics Sim Coding Standards.
-
 ## Style
 
+- Comment blocks of code to describe their effects, avoid commenting every line unless it's relevant
+- // start comments with a lowercase letter
+- npm-based projects should have build, test, lint scripts that you can utilize
+- avoid writing if blocks without curly braces, even for single statements
+- for node: use `for (const var of list) { ... }` style syntax over `.forEach` notation
+- avoid `filter(...).find(...)` patterns, favor singular `for` loops instead
 - Use camelCase for variables and functions
 - Use PascalCase for classes and types
 - Prefer named exports over default exports
-- Use explicit `for..of` instead of `forEach`
 - All functions must be well documented with JSDoc headers
 
 ## Testing
 
+- Use vitest for testing
 - Every public function must have at least one test
 - Use descriptive test names that explain the expected behavior
-- Document tests as well
 
 ## Architecture
 
@@ -24,8 +27,4 @@ Warehouse Robotics Sim Coding Standards.
 ## Documentation
 
 - Keep README.md up to date when changes are made that affect usage
-- Update docs/ when project architecture or usage changes as well
-     - This is more granular, such as how parts of the project change internally
-     - This documentation serves as a technical & usage reference together, it describes how to use things, how they work internally, and records design decisions that were made
-     - This should be kept up to date with separate documentation files for each logical part of the project (such as per file).
-     - Err on the side of being more verbose here when adding changes here, we want to keep things up to date.
+- When design decisions must be checked or changed, refer to **docs/adr/index.md** to see all prior decisions that we've made.
