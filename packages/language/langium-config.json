@@ -1,0 +1,16 @@
+{
+    "projectName": "Wpl",
+    "languages": [
+        {
+            "id": "wpl",
+            "grammar": "src/wpl.langium",
+            "fileExtensions": [
+                "wpl"
+            ],
+            "textMate": {
+                "out": "syntaxes/wpl.tmLanguage.json"
+            }
+        }
+    ],
+    "out": "src/generated"
+}

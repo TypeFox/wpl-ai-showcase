@@ -98,10 +98,10 @@ for (let iteration = 1; iteration <= MAX_ITERATIONS; iteration++) {
     console.log(`Commits: ${implement.commits.length}`);
 
     // build sanity check
-    // const build = await sandbox.exec("npm run build");
-    // if (build.exitCode !== 0) {
-    //   throw new Error(`Build failed:\n${build.stdout}\n${build.stderr}`);
-    // }
+    const build = await sandbox.exec("npm run build");
+    if (build.exitCode !== 0) {
+      throw new Error(`Build failed:\n${build.stdout}\n${build.stderr}`);
+    }
 
     // // test check, to ensure everything still passes here, hard fail otherwise
     const tests = await sandbox.exec("npm test");

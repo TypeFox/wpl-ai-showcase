@@ -17,3 +17,15 @@ coverage/
 
 # Don't track beads in this project (local-only issue tracking)
 .beads/
+
+
+.vscode/*
+!.vscode/extensions.json
+!.vscode/launch.json
+!.vscode/tasks.json
+dist/
+out/
+**/src/generated
+syntaxes/
+*.tsbuildinfo
+*.vsix
