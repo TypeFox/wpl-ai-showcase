@@ -119,7 +119,7 @@ npm install
 | `src/`                     | Application source (currently a stub)               |
 | `IMPL-PART-2-RESOLVED.md`  | **Design of record** — the resolved Slot 2 design   |
 | `IMPL-PART-2.md`           | Original rough dictation (superseded, kept for ref) |
-| `CLAUDE.md` / `AGENTS.md`  | Instructions for AI coding agents on this project   |
+| `CLAUDE.md`                | Instructions for AI coding agents on this project   |
 
 ## Development
 
@@ -127,3 +127,9 @@ This project tracks work with **[beads](https://github.com/gastownhall/beads)**
 (`bd`) rather than markdown TODO lists. Run `bd ready` to find available work
 and `bd prime` for the full workflow reference. See `CLAUDE.md` for the agent
 conventions.
+
+## Application Design Records
+
+Decisions that constrain application design are deliberately recorded in **docs/adr** for all records.
+Please refer to these when modifying an existing constraint, or proposing a new one.
+When possible, point an agent to 
