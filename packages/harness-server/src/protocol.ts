@@ -26,14 +26,28 @@ export interface Cell {
     readonly y: number;
 }
 
-/** The lifecycle state of a robot under the built-in fulfillment behavior. */
-export type RobotActivity = "idle" | "toPickup" | "toDropoff";
+/**
+ * The lifecycle state of a robot under the built-in behavior. Sim 2a's
+ * fulfillment (`toPickup`/`toDropoff`) is joined in Sim 2b by the put-away flow
+ * (`toInput`/`toStore`), the battery economy (`toCharger`/`charging`), and the
+ * terminal `dead` state (an exhausted robot, now a permanent obstacle).
+ */
+export type RobotActivity =
+    | "idle"
+    | "toPickup"
+    | "toDropoff"
+    | "toInput"
+    | "toStore"
+    | "toCharger"
+    | "charging"
+    | "dead";
 
 /**
  * A single robot's discrete position at a tick boundary. The renderer
  * interpolates between successive snapshots for smooth motion (ADR-0007); the
  * discrete cell coordinates here are the true state. `activity`/`carrying`
- * expose the built-in fulfillment flow (Sim 2a) so the view can render it.
+ * expose the built-in flows (Sim 2a/2b) and `battery` the battery economy so
+ * the view can render them.
  */
 export interface RobotState {
     readonly id: number;
@@ -42,6 +56,8 @@ export interface RobotState {
     readonly activity: RobotActivity;
     /** The color of the item the robot is carrying between pickup and dropoff. */
     readonly carrying?: string;
+    /** Battery charge in [0, 100]; 0 means the robot is dead. */
+    readonly battery: number;
 }
 
 /** A storage container placed on the grid, holding a finite list of items. */
@@ -50,6 +66,8 @@ export interface StorageState {
     readonly x: number;
     readonly y: number;
     readonly items: readonly string[];
+    /** The finite capacity of this container (put-away is bounded). */
+    readonly capacity: number;
 }
 
 /** A pending fulfillment order requesting an item of a given color. */
@@ -59,10 +77,25 @@ export interface OrderState {
     readonly claimed: boolean;
 }
 
+/** A charger cell; robots occupy it to recharge (scarce, contended). */
+export interface ChargerState {
+    readonly id: number;
+    readonly x: number;
+    readonly y: number;
+}
+
+/** An inbound item waiting at the input slot to be put away. */
+export interface InboundState {
+    readonly id: number;
+    readonly color: string;
+    readonly claimed: boolean;
+}
+
 /**
  * A snapshot of harness state returned by `getState` and carried on events. It
  * carries the quantized grid, robot positions, the fixed I/O topology, storage
- * stock and the pending-order queue (Sim 2a). Battery/telemetry fields land in
+ * stock and the pending-order queue (Sim 2a), plus the battery economy and the
+ * put-away flow's chargers/inbound queue (Sim 2b). Telemetry fields land in
  * later slices.
  */
 export interface HarnessState {
@@ -79,8 +112,14 @@ export interface HarnessState {
     readonly storage: readonly StorageState[];
     /** Orders still waiting to be fulfilled. */
     readonly orders: readonly OrderState[];
+    /** Charger cells (scarce: fewer than the robot count). */
+    readonly chargers: readonly ChargerState[];
+    /** Inbound items waiting at the input slot for put-away. */
+    readonly inbound: readonly InboundState[];
     /** Cumulative count of orders delivered so far this run. */
     readonly delivered: number;
+    /** Cumulative count of inbound items stored (put-away) so far this run. */
+    readonly putAway: number;
 }
 
 /** A server→client event payload (the `subscribe` stream). Stubbed for now. */

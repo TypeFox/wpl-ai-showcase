@@ -37,7 +37,10 @@ export class HarnessSession {
             dropoff: frame.dropoff,
             storage: frame.storage,
             orders: frame.orders,
+            chargers: frame.chargers,
+            inbound: frame.inbound,
             delivered: frame.delivered,
+            putAway: frame.putAway,
             ...(this.runId === undefined ? {} : { runId: this.runId }),
         };
         return state;

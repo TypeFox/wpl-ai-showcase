@@ -6,7 +6,7 @@
 // given a seed (ADR-0008/0011). No DOM, no electron, no `ws` — the session wraps
 // this in a timer and the renderer interpolates over the discrete snapshots.
 //
-// Sim 2a adds the first real warehouse flow (fulfillment) plus the pathing that
+// Sim 2a added the first real warehouse flow (fulfillment) plus the pathing that
 // makes spatial layout matter (IMPL-PART-2-RESOLVED.md §2):
 //   - a fixed input slot at the TOP and a fixed dropoff zone at the BOTTOM,
 //     with storage containers between them so trip geometry is deterministic;
@@ -17,6 +17,22 @@
 //     auto-invalidated on block AND after `recomputePathAfterTicks` ticks;
 //   - a built-in (no DSL yet) fulfillment behavior: claim an order, path to the
 //     storing container, pick up, path to the dropoff, deliver.
+//
+// Sim 2b adds the battery economy and the second (put-away) flow so the model
+// has genuine multi-objective pressure and two flows competing for the same
+// robots (IMPL-PART-2-RESOLVED.md §2):
+//   - batteries drain per tick; charging consumes tick-time; only CHARGER_COUNT
+//     chargers for ROBOT_COUNT robots (real scarcity — charge too eagerly and
+//     throughput starves, too lazily and robots die mid-route);
+//   - low-battery robots seek a free charger, charge, and return to work;
+//   - a robot whose battery is exhausted becomes DEAD: a permanent obstacle that
+//     drops the item it carried and never moves again (lost capacity);
+//   - the put-away flow: colored items arrive at the fixed top input slot; an
+//     idle robot retrieves an inbound item and stores it in a finite-capacity
+//     container. Both flows contend for the same pool of robots — the built-in
+//     behavior prioritizes survival, then fulfillment, then put-away.
+// Behavior is still hardcoded here; the slice proves the economy and contention,
+// not policy.
 
 /** The target robot count for the demo (ADR-0008: 8 robots, index order 0->7). */
 export const ROBOT_COUNT = 8;
@@ -37,6 +53,38 @@ export const DEFAULT_GRID_SIZE = 64;
  */
 export const DEFAULT_RECOMPUTE_PATH_AFTER_TICKS = 8;
 
+/**
+ * The number of chargers on the grid. Deliberately fewer than {@link ROBOT_COUNT}
+ * so charging is a scarce, contended resource (IMPL-PART-2-RESOLVED.md §2):
+ * charge too eagerly and throughput starves; too lazily and robots die.
+ */
+export const CHARGER_COUNT = 3;
+
+/** Full battery level; robots start fully charged. */
+export const MAX_BATTERY = 100;
+
+/** Default battery units drained per tick while a robot is not charging. */
+export const DEFAULT_BATTERY_DRAIN_PER_TICK = 0.2;
+
+/** Battery units restored per tick while a robot sits on a charger. */
+export const DEFAULT_CHARGE_PER_TICK = 5;
+
+/**
+ * Battery fraction (0..1) below which a robot abandons work and seeks a charger.
+ * Above it the robot keeps working; below it survival takes priority.
+ */
+export const LOW_BATTERY_FRACTION = 0.3;
+
+/**
+ * Battery fraction (0..1) at or above which a charging robot returns to work.
+ * The gap to {@link LOW_BATTERY_FRACTION} creates hysteresis so robots do not
+ * thrash on and off the scarce chargers.
+ */
+export const CHARGED_ENOUGH_FRACTION = 0.8;
+
+/** Default finite capacity of each storage container (put-away is bounded). */
+export const DEFAULT_STORAGE_CAPACITY = 6;
+
 /** The closed palette of item/order colors used by the fulfillment flow. */
 export const ITEM_COLORS = ["red", "green", "blue", "yellow"] as const;
 
@@ -55,8 +103,21 @@ export interface Cell {
     readonly y: number;
 }
 
-/** The lifecycle state of a robot under the built-in fulfillment behavior. */
-export type RobotActivity = "idle" | "toPickup" | "toDropoff";
+/**
+ * The lifecycle state of a robot under the built-in behavior. Fulfillment
+ * (`toPickup`/`toDropoff`) and put-away (`toInput`/`toStore`) both drive the
+ * same robots; the battery economy adds `toCharger`/`charging` and the terminal
+ * `dead` state (a robot whose battery is exhausted — a permanent obstacle).
+ */
+export type RobotActivity =
+    | "idle"
+    | "toPickup"
+    | "toDropoff"
+    | "toInput"
+    | "toStore"
+    | "toCharger"
+    | "charging"
+    | "dead";
 
 /** A single robot's discrete state at a tick boundary. */
 export interface RobotState {
@@ -70,6 +131,8 @@ export interface RobotState {
     readonly activity: RobotActivity;
     /** The color of the item the robot is carrying, if any. */
     readonly carrying?: ItemColor;
+    /** Battery charge in [0, {@link MAX_BATTERY}]; 0 means dead. */
+    readonly battery: number;
 }
 
 /** A storage container placed on the grid, holding a finite list of items. */
@@ -79,6 +142,23 @@ export interface StorageState {
     readonly y: number;
     /** The colors of the items currently stored here. */
     readonly items: readonly ItemColor[];
+    /** The finite capacity of this container (put-away is bounded). */
+    readonly capacity: number;
+}
+
+/** A charger cell; robots occupy it to recharge (scarce, contended). */
+export interface ChargerState {
+    readonly id: number;
+    readonly x: number;
+    readonly y: number;
+}
+
+/** An inbound item waiting at the input slot to be put away. */
+export interface InboundState {
+    readonly id: number;
+    readonly color: ItemColor;
+    /** True once a robot has claimed this inbound item for put-away. */
+    readonly claimed: boolean;
 }
 
 /** A pending fulfillment order requesting an item of a given color. */
@@ -102,8 +182,14 @@ export interface SimSnapshot {
     readonly storage: readonly StorageState[];
     /** Orders still waiting to be fulfilled. */
     readonly orders: readonly OrderState[];
+    /** Charger cells (scarce: fewer than the robot count). */
+    readonly chargers: readonly ChargerState[];
+    /** Inbound items waiting at the input slot for put-away. */
+    readonly inbound: readonly InboundState[];
     /** Cumulative count of orders delivered so far this run. */
     readonly delivered: number;
+    /** Cumulative count of inbound items stored (put-away) so far this run. */
+    readonly putAway: number;
 }
 
 /** Construction options for {@link GridSim}. */
@@ -115,6 +201,14 @@ export interface GridSimOptions {
     readonly seed?: number;
     /** Path-cache freshness knob (ADR-0009); defaults to 8. */
     readonly recomputePathAfterTicks?: number;
+    /** Number of chargers; defaults to {@link CHARGER_COUNT}. */
+    readonly chargerCount?: number;
+    /** Battery units drained per tick; defaults to {@link DEFAULT_BATTERY_DRAIN_PER_TICK}. */
+    readonly batteryDrainPerTick?: number;
+    /** Battery units restored per charging tick; defaults to {@link DEFAULT_CHARGE_PER_TICK}. */
+    readonly chargePerTick?: number;
+    /** Finite per-container capacity; defaults to {@link DEFAULT_STORAGE_CAPACITY}. */
+    readonly storageCapacity?: number;
 }
 
 /** A storage container with mutable stock, tracked internally. */
@@ -123,10 +217,27 @@ interface Container {
     x: number;
     y: number;
     items: ItemColor[];
+    capacity: number;
 }
 
 /** A pending order, tracked internally. */
 interface Order {
+    id: number;
+    color: ItemColor;
+    claimedBy: number | undefined;
+}
+
+/** A charger cell, tracked internally with its current occupant (if any). */
+interface Charger {
+    id: number;
+    x: number;
+    y: number;
+    /** The id of the robot currently charging here, or undefined if free. */
+    occupiedBy: number | undefined;
+}
+
+/** An inbound item awaiting put-away, tracked internally. */
+interface Inbound {
     id: number;
     color: ItemColor;
     claimedBy: number | undefined;
@@ -143,8 +254,14 @@ interface Robot {
     y: number;
     activity: RobotActivity;
     carrying: ItemColor | undefined;
-    /** The order this robot is currently working, if any. */
+    /** Battery charge in [0, MAX_BATTERY]; drains per tick, 0 means dead. */
+    battery: number;
+    /** The order this robot is currently working, if any (fulfillment). */
     orderId: number | undefined;
+    /** The inbound item this robot is putting away, if any (put-away). */
+    inboundId: number | undefined;
+    /** The charger this robot is heading to or occupying, if any. */
+    chargerId: number | undefined;
     /** The current navigation goal cell, if the robot is moving. */
     goal: Cell | undefined;
     /** The cached path (excluding the current cell), consumed one cell per tick. */
@@ -183,11 +300,18 @@ export class GridSim {
     private readonly robots: Robot[];
     private readonly containers: Container[];
     private readonly orders: Order[];
+    private readonly chargers: Charger[];
+    private readonly inbound: Inbound[];
     private readonly rng: () => number;
     private readonly recomputePathAfterTicks: number;
+    private readonly batteryDrainPerTick: number;
+    private readonly chargePerTick: number;
+    private readonly storageCapacity: number;
     private tickCount = 0;
     private delivered = 0;
+    private putAway = 0;
     private nextOrderId = 0;
+    private nextInboundId = 0;
 
     private readonly inputSlot: Cell;
     private readonly dropoff: Cell[];
@@ -198,11 +322,17 @@ export class GridSim {
         const width = options.width ?? DEFAULT_GRID_SIZE;
         const height = options.height ?? DEFAULT_GRID_SIZE;
         const robotCount = options.robotCount ?? ROBOT_COUNT;
+        const chargerCount = options.chargerCount ?? CHARGER_COUNT;
         this.grid = { width, height };
         this.rng = mulberry32(options.seed ?? 1);
         this.recomputePathAfterTicks =
             options.recomputePathAfterTicks ??
             DEFAULT_RECOMPUTE_PATH_AFTER_TICKS;
+        this.batteryDrainPerTick =
+            options.batteryDrainPerTick ?? DEFAULT_BATTERY_DRAIN_PER_TICK;
+        this.chargePerTick = options.chargePerTick ?? DEFAULT_CHARGE_PER_TICK;
+        this.storageCapacity =
+            options.storageCapacity ?? DEFAULT_STORAGE_CAPACITY;
 
         // fixed I/O topology: input slot near the top-center, dropoff zone a
         // short band near the bottom-center. Storage sits in the middle so the
@@ -227,12 +357,21 @@ export class GridSim {
         this.blocked = new Set<string>();
         this.layoutStorage(width, height);
 
+        // scarce chargers in the bottom-left corner band (a fixed, contended
+        // resource; deliberately fewer than the robot count).
+        this.chargers = [];
+        this.layoutChargers(chargerCount, width, height);
+
         // seed initial stock and a queue of orders from the deterministic PRNG.
         this.seedStock();
         this.orders = [];
         this.seedOrders(Math.max(4, robotCount));
+        // the put-away flow's inbound stream starts empty; items arrive over
+        // ticks at the input slot (see maybeSpawnInbound).
+        this.inbound = [];
 
-        // start robots just above the dropoff zone in distinct free cells.
+        // start robots just above the dropoff zone in distinct free cells,
+        // fully charged.
         this.robots = [];
         const occupied = new Set<string>();
         for (let i = 0; i < robotCount; i += 1) {
@@ -244,7 +383,10 @@ export class GridSim {
                 y: start.y,
                 activity: "idle",
                 carrying: undefined,
+                battery: MAX_BATTERY,
                 orderId: undefined,
+                inboundId: undefined,
+                chargerId: undefined,
                 goal: undefined,
                 path: [],
                 pathAge: 0,
@@ -262,6 +404,7 @@ export class GridSim {
                 x: r.x,
                 y: r.y,
                 activity: r.activity,
+                battery: r.battery,
                 ...(r.carrying === undefined ? {} : { carrying: r.carrying }),
             })),
             inputSlot: this.inputSlot,
@@ -271,13 +414,25 @@ export class GridSim {
                 x: c.x,
                 y: c.y,
                 items: [...c.items],
+                capacity: c.capacity,
             })),
             orders: this.orders.map((o) => ({
                 id: o.id,
                 color: o.color,
                 claimed: o.claimedBy !== undefined,
             })),
+            chargers: this.chargers.map((c) => ({
+                id: c.id,
+                x: c.x,
+                y: c.y,
+            })),
+            inbound: this.inbound.map((i) => ({
+                id: i.id,
+                color: i.color,
+                claimed: i.claimedBy !== undefined,
+            })),
             delivered: this.delivered,
+            putAway: this.putAway,
         };
     }
 
@@ -289,6 +444,9 @@ export class GridSim {
      * @returns the snapshot after the tick
      */
     step(): SimSnapshot {
+        // top the input slot up with inbound items for the put-away flow before
+        // robots evaluate, so a robot can claim work this same tick.
+        this.maybeSpawnInbound();
         for (const robot of this.robots) {
             this.stepRobot(robot);
         }
@@ -297,13 +455,43 @@ export class GridSim {
     }
 
     /**
-     * Run one robot's built-in fulfillment logic for a tick: pick up work when
-     * idle, then advance along the cached path toward the current goal, and act
-     * (pick up / deliver) on arrival.
+     * Run one robot's built-in behavior for a tick. Battery survival takes
+     * priority over everything: a robot draws down its battery each active tick,
+     * dies when it is exhausted (becoming a permanent obstacle), and abandons
+     * work to seek a scarce charger once it dips below {@link LOW_BATTERY_FRACTION}.
+     * Otherwise it services whichever flow it is assigned to — fulfillment first,
+     * then put-away — advancing one cell along its cached path and acting on
+     * arrival.
      *
      * @param robot the robot to advance
      */
     private stepRobot(robot: Robot): void {
+        // dead robots never act again; they are pure obstacles (lost capacity).
+        if (robot.activity === "dead") {
+            return;
+        }
+
+        // charging occupies the robot in place, spending tick-time to refill.
+        if (robot.activity === "charging") {
+            this.charge(robot);
+            return;
+        }
+
+        // low battery pre-empts work: drop any current job and head to a charger.
+        if (
+            robot.activity !== "toCharger" &&
+            robot.battery <= LOW_BATTERY_FRACTION * MAX_BATTERY
+        ) {
+            this.seekCharger(robot);
+        }
+
+        // every active tick costs battery; exhaustion kills the robot in place.
+        robot.battery = Math.max(0, robot.battery - this.batteryDrainPerTick);
+        if (robot.battery <= 0) {
+            this.die(robot);
+            return;
+        }
+
         if (robot.activity === "idle") {
             this.assignWork(robot);
             if (robot.activity === "idle") {
@@ -316,7 +504,7 @@ export class GridSim {
             return;
         }
 
-        // arrived adjacent to the goal (pickup at a container / dropoff zone).
+        // arrived adjacent to the goal (pickup / dropoff / store / charger).
         if (this.isAdjacentOrOn(robot, robot.goal)) {
             this.actOnArrival(robot);
             return;
@@ -326,13 +514,16 @@ export class GridSim {
     }
 
     /**
-     * Assign an idle robot the next unclaimed order whose color is in stock,
-     * claiming it (index-priority; robot 3 sees robot 2's claim, ADR-0008) and
-     * routing it to the storing container.
+     * Assign an idle robot the highest-priority available job. Fulfillment (an
+     * order whose color is in stock) wins over put-away (an inbound item to
+     * store) so orders drain first under contention; both draw from the same
+     * pool of robots. Claims are index-priority (robot 3 sees robot 2's claim,
+     * ADR-0008).
      *
      * @param robot the idle robot to assign work to
      */
     private assignWork(robot: Robot): void {
+        // fulfillment: claim an unclaimed order whose color is stocked.
         for (const order of this.orders) {
             if (order.claimedBy !== undefined) {
                 continue;
@@ -347,38 +538,108 @@ export class GridSim {
             this.setGoal(robot, { x: container.x, y: container.y });
             return;
         }
+
+        // put-away: claim an unclaimed inbound item if a container has room.
+        for (const item of this.inbound) {
+            if (item.claimedBy !== undefined) {
+                continue;
+            }
+            if (this.findRoom() === undefined) {
+                break;
+            }
+            item.claimedBy = robot.id;
+            robot.inboundId = item.id;
+            robot.activity = "toInput";
+            this.setGoal(robot, this.inputSlot);
+            return;
+        }
     }
 
     /**
-     * Act when a robot reaches its goal: pick the item up at the container, or
-     * deliver it at the dropoff zone.
+     * Act when a robot reaches its goal, dispatching on its current activity:
+     * pick up an ordered item, deliver it, collect an inbound item, store it, or
+     * settle onto a charger.
      *
      * @param robot the robot that has arrived at its goal
      */
     private actOnArrival(robot: Robot): void {
-        if (robot.activity === "toPickup") {
-            const order = this.findOrder(robot.orderId);
-            const color = order?.color;
-            const container =
-                color === undefined ? undefined : this.takeStock(color);
-            if (container === undefined || color === undefined) {
-                // stock vanished before arrival; release the order and reset.
-                this.releaseWork(robot);
+        switch (robot.activity) {
+            case "toPickup":
+                this.arriveAtPickup(robot);
                 return;
-            }
-            robot.carrying = color;
-            robot.activity = "toDropoff";
-            this.setGoal(robot, this.nearestDropoff(robot));
+            case "toDropoff":
+                this.arriveAtDropoff(robot);
+                return;
+            case "toInput":
+                this.arriveAtInput(robot);
+                return;
+            case "toStore":
+                this.arriveAtStore(robot);
+                return;
+            case "toCharger":
+                this.arriveAtCharger(robot);
+                return;
+            default:
+                return;
+        }
+    }
+
+    /** Fulfillment: withdraw the ordered item and route to a dropoff. */
+    private arriveAtPickup(robot: Robot): void {
+        const order = this.findOrder(robot.orderId);
+        const color = order?.color;
+        const container =
+            color === undefined ? undefined : this.takeStock(color);
+        if (container === undefined || color === undefined) {
+            // stock vanished before arrival; release the order and reset.
+            this.releaseWork(robot);
             return;
         }
+        robot.carrying = color;
+        robot.activity = "toDropoff";
+        this.setGoal(robot, this.nearestDropoff(robot));
+    }
 
-        // toDropoff: deliver, complete the order, and go idle.
+    /** Fulfillment: deliver, complete the order, and go idle. */
+    private arriveAtDropoff(robot: Robot): void {
         this.completeOrder(robot);
         robot.carrying = undefined;
-        robot.activity = "idle";
+        this.goIdle(robot);
+    }
+
+    /** Put-away: collect the claimed inbound item and route to a container. */
+    private arriveAtInput(robot: Robot): void {
+        const item = this.takeInbound(robot.inboundId);
+        const room = this.findRoom();
+        if (item === undefined || room === undefined) {
+            // the inbound item or the last free slot vanished; reset to idle.
+            this.releaseWork(robot);
+            return;
+        }
+        robot.carrying = item.color;
+        robot.activity = "toStore";
+        this.setGoal(robot, { x: room.x, y: room.y });
+    }
+
+    /** Put-away: store the carried item into a container with free capacity. */
+    private arriveAtStore(robot: Robot): void {
+        const color = robot.carrying;
+        if (color === undefined || !this.storeItem(color)) {
+            // no room anywhere now; drop the job (the item is lost) and reset.
+            this.releaseWork(robot);
+            robot.carrying = undefined;
+            return;
+        }
+        this.putAway += 1;
+        robot.carrying = undefined;
+        this.goIdle(robot);
+    }
+
+    /** Battery: settle onto the reserved charger and begin charging. */
+    private arriveAtCharger(robot: Robot): void {
+        robot.activity = "charging";
         robot.goal = undefined;
         robot.path = [];
-        robot.orderId = undefined;
     }
 
     /**
@@ -625,16 +886,214 @@ export class GridSim {
         return undefined;
     }
 
-    /** Release a robot's claimed order (stock vanished) and reset it to idle. */
+    /** @returns the inbound item with the given id, if it is still waiting. */
+    private findInbound(id: number | undefined): Inbound | undefined {
+        if (id === undefined) {
+            return undefined;
+        }
+        for (const item of this.inbound) {
+            if (item.id === id) {
+                return item;
+            }
+        }
+        return undefined;
+    }
+
+    /**
+     * Remove the inbound item with the given id from the input slot's queue.
+     *
+     * @param id the inbound item id (a robot's claimed put-away job)
+     * @returns the removed item, or undefined if it was already gone
+     */
+    private takeInbound(id: number | undefined): Inbound | undefined {
+        if (id === undefined) {
+            return undefined;
+        }
+        const idx = this.inbound.findIndex((i) => i.id === id);
+        if (idx < 0) {
+            return undefined;
+        }
+        return this.inbound.splice(idx, 1)[0];
+    }
+
+    /** @returns the first container with free capacity, if any. */
+    private findRoom(): Container | undefined {
+        for (const container of this.containers) {
+            if (container.items.length < container.capacity) {
+                return container;
+            }
+        }
+        return undefined;
+    }
+
+    /**
+     * Store one item of the given color in the first container with room,
+     * enforcing finite capacity.
+     *
+     * @param color the color to store
+     * @returns true if it was stored, false if every container was full
+     */
+    private storeItem(color: ItemColor): boolean {
+        const container = this.findRoom();
+        if (container === undefined) {
+            return false;
+        }
+        container.items.push(color);
+        return true;
+    }
+
+    /**
+     * Occasionally spawn a new inbound item at the input slot for the put-away
+     * flow, drawn deterministically from the PRNG so the workload is
+     * reproducible (ADR-0011). A modest cap keeps the queue from growing without
+     * bound when robots are busy on the fulfillment flow.
+     */
+    private maybeSpawnInbound(): void {
+        const MAX_WAITING = 12;
+        if (this.inbound.length >= MAX_WAITING) {
+            return;
+        }
+        // ~1-in-5 ticks an inbound item arrives.
+        if (this.rng() < 0.2) {
+            this.inbound.push({
+                id: this.nextInboundId,
+                color: this.randomColor(),
+                claimedBy: undefined,
+            });
+            this.nextInboundId += 1;
+        }
+    }
+
+    /**
+     * Release whatever a robot had claimed (an order or an inbound item) and
+     * reset it to idle. Used when the resource vanished before arrival.
+     *
+     * @param robot the robot to release and reset
+     */
     private releaseWork(robot: Robot): void {
         const order = this.findOrder(robot.orderId);
         if (order !== undefined) {
             order.claimedBy = undefined;
         }
+        const item = this.findInbound(robot.inboundId);
+        if (item !== undefined) {
+            item.claimedBy = undefined;
+        }
+        this.goIdle(robot);
+    }
+
+    /** Reset a robot to idle, clearing its job claims and navigation state. */
+    private goIdle(robot: Robot): void {
         robot.activity = "idle";
         robot.goal = undefined;
         robot.path = [];
         robot.orderId = undefined;
+        robot.inboundId = undefined;
+    }
+
+    /**
+     * Charge a robot sitting on its charger by {@link chargePerTick}. Once it is
+     * charged past {@link CHARGED_ENOUGH_FRACTION} it releases the (scarce)
+     * charger and returns to idle so another robot can use it — the hysteresis
+     * gap to {@link LOW_BATTERY_FRACTION} avoids thrashing.
+     *
+     * @param robot the robot currently charging
+     */
+    private charge(robot: Robot): void {
+        robot.battery = Math.min(
+            MAX_BATTERY,
+            robot.battery + this.chargePerTick,
+        );
+        if (robot.battery >= CHARGED_ENOUGH_FRACTION * MAX_BATTERY) {
+            this.releaseCharger(robot);
+            this.goIdle(robot);
+        }
+    }
+
+    /**
+     * Send a low-battery robot to a free charger, abandoning any current job.
+     * Reserves the nearest free charger (index-priority; a reserved charger is
+     * not free to a later robot this tick). With no charger free the robot keeps
+     * its current job — it will retry each tick and may die if none frees up,
+     * which is the intended scarcity pressure.
+     *
+     * @param robot the low-battery robot seeking a charger
+     */
+    private seekCharger(robot: Robot): void {
+        // already heading to (and holding a reservation on) a charger.
+        if (robot.chargerId !== undefined) {
+            return;
+        }
+        const charger = this.nearestFreeCharger(robot);
+        if (charger === undefined) {
+            return;
+        }
+        // give up any claimed job so another robot can take it.
+        this.releaseWork(robot);
+        charger.occupiedBy = robot.id;
+        robot.chargerId = charger.id;
+        robot.activity = "toCharger";
+        this.setGoal(robot, { x: charger.x, y: charger.y });
+    }
+
+    /** Free the charger a robot reserved/occupied, if any. */
+    private releaseCharger(robot: Robot): void {
+        if (robot.chargerId === undefined) {
+            return;
+        }
+        for (const charger of this.chargers) {
+            if (charger.id === robot.chargerId) {
+                charger.occupiedBy = undefined;
+                break;
+            }
+        }
+        robot.chargerId = undefined;
+    }
+
+    /**
+     * Kill a robot whose battery is exhausted: it drops any carried item, frees
+     * any charger reservation, and becomes a permanent obstacle (lost capacity).
+     * Dead robots keep their cell, so pathing already routes around them.
+     *
+     * @param robot the robot to kill
+     */
+    private die(robot: Robot): void {
+        // a robot carrying an ordered item that dies loses it; release the order
+        // so another robot can pick it up again. Put-away items are simply lost.
+        const order = this.findOrder(robot.orderId);
+        if (order !== undefined) {
+            order.claimedBy = undefined;
+        }
+        const item = this.findInbound(robot.inboundId);
+        if (item !== undefined) {
+            item.claimedBy = undefined;
+        }
+        this.releaseCharger(robot);
+        robot.carrying = undefined;
+        robot.orderId = undefined;
+        robot.inboundId = undefined;
+        robot.goal = undefined;
+        robot.path = [];
+        robot.battery = 0;
+        robot.activity = "dead";
+    }
+
+    /** @returns the nearest free charger to the robot, or undefined if none. */
+    private nearestFreeCharger(robot: Robot): Charger | undefined {
+        let best: Charger | undefined;
+        let bestD = Infinity;
+        for (const charger of this.chargers) {
+            if (charger.occupiedBy !== undefined) {
+                continue;
+            }
+            const d =
+                Math.abs(robot.x - charger.x) + Math.abs(robot.y - charger.y);
+            if (d < bestD) {
+                bestD = d;
+                best = charger;
+            }
+        }
+        return best;
     }
 
     /** Complete a robot's order: remove it and bump the delivered counter. */
@@ -665,17 +1124,60 @@ export class GridSim {
         // aisles separate them (robots path around; queue in the aisles).
         for (let y = topMargin; y < height - bottomMargin; y += 3) {
             for (let x = 1; x < width - 1; x += 3) {
-                this.containers.push({ id, x, y, items: [] });
+                this.containers.push({
+                    id,
+                    x,
+                    y,
+                    items: [],
+                    capacity: this.storageCapacity,
+                });
                 this.blocked.add(cellKey(x, y));
                 id += 1;
             }
         }
     }
 
-    /** Seed each container with a deterministic handful of colored items. */
+    /**
+     * Place the scarce chargers along the bottom row, spread outward from the
+     * center so they sit near where robots start and deliver (the survival loop
+     * must be viable) while staying off the dropoff zone and input slot. Fewer
+     * chargers than robots is the point (contention); a request for more than
+     * fit is capped.
+     *
+     * @param count the desired number of chargers
+     * @param width grid width
+     * @param height grid height
+     */
+    private layoutChargers(count: number, width: number, height: number): void {
+        const y = height - 1;
+        const cx = Math.floor(width / 2);
+        let id = 0;
+        // walk outward from center (cx, cx-2, cx+2, cx-4, ...) placing chargers
+        // on the first free, non-dropoff, non-input cells encountered.
+        for (let step = 0; step < width && id < count; step += 1) {
+            const offset =
+                (step % 2 === 0 ? -1 : 1) * (Math.ceil(step / 2) * 2);
+            const x = cx + offset;
+            if (
+                this.isWalkable(x, y) &&
+                !this.isDropoffCell(x, y) &&
+                !(x === this.inputSlot.x && y === this.inputSlot.y) &&
+                !this.chargers.some((c) => c.x === x && c.y === y)
+            ) {
+                this.chargers.push({ id, x, y, occupiedBy: undefined });
+                id += 1;
+            }
+        }
+    }
+
+    /**
+     * Seed each container with a deterministic handful of colored items, never
+     * exceeding its finite capacity (put-away is bounded).
+     */
     private seedStock(): void {
         for (const container of this.containers) {
-            const count = 1 + Math.floor(this.rng() * 3);
+            const wanted = 1 + Math.floor(this.rng() * 3);
+            const count = Math.min(wanted, container.capacity);
             for (let i = 0; i < count; i += 1) {
                 container.items.push(this.randomColor());
             }

@@ -40,12 +40,19 @@ describe("protocol encode/decode", () => {
                     status: "running",
                     tick: 3,
                     grid: { width: 256, height: 256 },
-                    robots: [{ id: 0, x: 1, y: 2, activity: "idle" }],
+                    robots: [
+                        { id: 0, x: 1, y: 2, activity: "idle", battery: 100 },
+                    ],
                     inputSlot: { x: 128, y: 0 },
                     dropoff: [{ x: 128, y: 255 }],
-                    storage: [{ id: 0, x: 10, y: 10, items: ["red"] }],
+                    storage: [
+                        { id: 0, x: 10, y: 10, items: ["red"], capacity: 6 },
+                    ],
                     orders: [{ id: 0, color: "red", claimed: false }],
+                    chargers: [{ id: 0, x: 0, y: 255 }],
+                    inbound: [{ id: 0, color: "blue", claimed: false }],
                     delivered: 0,
+                    putAway: 0,
                 },
             },
         };
