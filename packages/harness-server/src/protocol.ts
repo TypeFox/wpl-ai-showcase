@@ -20,21 +20,50 @@ export interface GridDims {
     readonly height: number;
 }
 
+/** A grid cell coordinate carried on the wire (input slot / dropoff / storage). */
+export interface Cell {
+    readonly x: number;
+    readonly y: number;
+}
+
+/** The lifecycle state of a robot under the built-in fulfillment behavior. */
+export type RobotActivity = "idle" | "toPickup" | "toDropoff";
+
 /**
  * A single robot's discrete position at a tick boundary. The renderer
  * interpolates between successive snapshots for smooth motion (ADR-0007); the
- * discrete cell coordinates here are the true state.
+ * discrete cell coordinates here are the true state. `activity`/`carrying`
+ * expose the built-in fulfillment flow (Sim 2a) so the view can render it.
  */
 export interface RobotState {
     readonly id: number;
     readonly x: number;
     readonly y: number;
+    readonly activity: RobotActivity;
+    /** The color of the item the robot is carrying between pickup and dropoff. */
+    readonly carrying?: string;
+}
+
+/** A storage container placed on the grid, holding a finite list of items. */
+export interface StorageState {
+    readonly id: number;
+    readonly x: number;
+    readonly y: number;
+    readonly items: readonly string[];
+}
+
+/** A pending fulfillment order requesting an item of a given color. */
+export interface OrderState {
+    readonly id: number;
+    readonly color: string;
+    readonly claimed: boolean;
 }
 
 /**
- * A snapshot of harness state returned by `getState` and carried on events. For
- * the walking skeleton this carries the quantized grid and robot positions; the
- * order/battery/telemetry fields land in later slices.
+ * A snapshot of harness state returned by `getState` and carried on events. It
+ * carries the quantized grid, robot positions, the fixed I/O topology, storage
+ * stock and the pending-order queue (Sim 2a). Battery/telemetry fields land in
+ * later slices.
  */
 export interface HarnessState {
     readonly status: HarnessStatus;
@@ -42,6 +71,16 @@ export interface HarnessState {
     readonly tick: number;
     readonly grid: GridDims;
     readonly robots: readonly RobotState[];
+    /** The fixed input/pickup slot at the top of the grid. */
+    readonly inputSlot: Cell;
+    /** The fixed output/dropoff zone at the bottom of the grid. */
+    readonly dropoff: readonly Cell[];
+    /** Storage containers (impassable cells) placed between input and dropoff. */
+    readonly storage: readonly StorageState[];
+    /** Orders still waiting to be fulfilled. */
+    readonly orders: readonly OrderState[];
+    /** Cumulative count of orders delivered so far this run. */
+    readonly delivered: number;
 }
 
 /** A server→client event payload (the `subscribe` stream). Stubbed for now. */

@@ -40,7 +40,12 @@ describe("protocol encode/decode", () => {
                     status: "running",
                     tick: 3,
                     grid: { width: 256, height: 256 },
-                    robots: [{ id: 0, x: 1, y: 2 }],
+                    robots: [{ id: 0, x: 1, y: 2, activity: "idle" }],
+                    inputSlot: { x: 128, y: 0 },
+                    dropoff: [{ x: 128, y: 255 }],
+                    storage: [{ id: 0, x: 10, y: 10, items: ["red"] }],
+                    orders: [{ id: 0, color: "red", claimed: false }],
+                    delivered: 0,
                 },
             },
         };

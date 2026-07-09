@@ -33,6 +33,11 @@ export class HarnessSession {
             tick: frame.tick,
             grid: frame.grid,
             robots: frame.robots,
+            inputSlot: frame.inputSlot,
+            dropoff: frame.dropoff,
+            storage: frame.storage,
+            orders: frame.orders,
+            delivered: frame.delivered,
             ...(this.runId === undefined ? {} : { runId: this.runId }),
         };
         return state;
