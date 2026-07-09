@@ -24,6 +24,18 @@
 - Every public function must have at least one test
 - Use descriptive test names that explain the expected behavior
 
+## Verification
+
+Before committing, always run:
+
+```bash
+npm run build
+npm run test
+npm run lint
+npm run format
+npm run format:fix # to auto-fix formatting issues
+```
+
 ## Architecture
 
 - Keep modules focused on a single responsibility
