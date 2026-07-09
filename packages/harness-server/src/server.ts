@@ -131,6 +131,14 @@ export function startHarnessServer(
                 port: address.port,
                 close: () =>
                     new Promise<void>((resolveClose, rejectClose) => {
+                        // wss.close() stops accepting new connections but its
+                        // callback only fires once every existing client socket
+                        // has closed — a half-open/dead peer would hang shutdown
+                        // indefinitely. Forcibly tear down each live socket first
+                        // so close() can complete promptly.
+                        for (const socket of wss.clients) {
+                            socket.terminate();
+                        }
                         wss.close((err) => {
                             if (err) {
                                 rejectClose(err);

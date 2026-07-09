@@ -24,8 +24,23 @@ export async function runCli(): Promise<void> {
     }
 
     // keep the process alive and shut down cleanly on termination signals.
+    let shuttingDown = false;
     const shutdown = (): void => {
+        // ignore repeat signals so a second Ctrl-C doesn't start a second close.
+        if (shuttingDown) {
+            return;
+        }
+        shuttingDown = true;
+
+        // failsafe: if the graceful close hangs for any reason, force exit so
+        // the operator never has to reach for kill -9.
+        const forceExit = setTimeout(() => {
+            process.exit(1);
+        }, 2000);
+        forceExit.unref();
+
         void server.close().finally(() => {
+            clearTimeout(forceExit);
             process.exit(0);
         });
     };
