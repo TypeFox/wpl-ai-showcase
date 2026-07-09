@@ -21,6 +21,8 @@ These record decisions for the Warehouse Robotics Sim (Slot 2) that are hard to 
 | [0015](0015-compile-policy-to-json-strategy-artifact.md) | Compile policy to a JSON strategy artifact; decouple sim from grammar |
 | [0016](0016-two-pane-auto-switching-ui.md) | Two-pane UI; right pane is sim XOR editor, auto-switching with AI activity |
 | [0017](0017-harness-behind-ws-rpc-seam-thin-clients.md) | Harness behind a WebSocket/JSON-RPC seam; web and Electron are both thin clients |
+| [0018](0018-oxlint-replaces-eslint.md) | oxlint replaces ESLint as the project linter |
+| [0019](0019-biome-for-formatting.md) | Biome for code formatting; no Prettier |
 
 ---
 
