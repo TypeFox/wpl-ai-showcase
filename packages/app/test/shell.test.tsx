@@ -11,6 +11,20 @@ vi.mock("@monaco-editor/react", () => ({
   loader: { config: () => undefined },
 }));
 
+// the harness client opens a real WebSocket; stub it so the shell test asserts
+// composition without a live server. The client's own behavior is tested
+// separately in the wpl-harness-client package.
+vi.mock("wpl-harness-client", () => ({
+  createHarnessClient: () => ({
+    status: "connecting",
+    startRun: () => Promise.resolve({ status: "running", tick: 0 }),
+    stopRun: () => Promise.resolve({ status: "stopped", tick: 0 }),
+    getState: () => Promise.resolve({ status: "idle", tick: 0 }),
+    subscribe: () => () => undefined,
+    close: () => undefined,
+  }),
+}));
+
 describe("two-pane application shell", () => {
   test("renders the left AI/control panel and the right tabbed surface", () => {
     render(<App />);

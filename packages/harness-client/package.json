@@ -1,0 +1,31 @@
+{
+    "name": "wpl-harness-client",
+    "description": "The shared WebSocket client for the harness seam (ADR-0017), used identically by the web and Electron thin clients.",
+    "version": "0.0.1",
+    "type": "module",
+    "engines": {
+        "node": ">=20.10.0",
+        "npm": ">=10.2.3"
+    },
+    "files": [
+        "out",
+        "src"
+    ],
+    "main": "./out/index.js",
+    "module": "./out/index.js",
+    "exports": {
+        ".": {
+            "types": "./out/index.d.ts",
+            "default": "./out/index.js"
+        }
+    },
+    "scripts": {
+        "clean": "rm -fr *.tsbuildinfo out",
+        "build": "tsc",
+        "build:clean": "npm run clean && npm run build",
+        "test": "vitest run"
+    },
+    "dependencies": {
+        "wpl-harness": "0.0.1"
+    }
+}

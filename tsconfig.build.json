@@ -15,6 +15,18 @@
         },
         {
             "path": "./packages/extension/tsconfig.json"
+        },
+        {
+            "path": "./packages/harness/tsconfig.src.json"
+        },
+        {
+            "path": "./packages/harness/tsconfig.test.json"
+        },
+        {
+            "path": "./packages/harness-client/tsconfig.src.json"
+        },
+        {
+            "path": "./packages/harness-client/tsconfig.test.json"
         }
     ]
 }

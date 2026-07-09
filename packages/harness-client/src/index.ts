@@ -1,0 +1,140 @@
+import {
+  decode,
+  encode,
+  type HarnessEvent,
+  type HarnessState,
+  type RpcMethod,
+  type RpcRequest,
+  type RpcResponse,
+} from "wpl-harness/protocol";
+
+// the ONE shared WebSocket client for the harness seam (ADR-0017). This exact
+// module is imported identically by the web front-end and the Electron
+// renderer; the only per-target difference is the URL passed in. It depends on
+// the protocol contract (type-only for the shapes, plus the pure encode/decode
+// helpers) and the browser-native `WebSocket` global — nothing node/electron.
+
+/** The connection lifecycle status surfaced to the UI. */
+export type ConnectionStatus = "connecting" | "connected" | "disconnected";
+
+/** The minimal socket surface the client needs; native `WebSocket` satisfies it. */
+export interface SocketLike {
+  send(data: string): void;
+  close(): void;
+  addEventListener(type: "open", listener: () => void): void;
+  addEventListener(type: "close", listener: () => void): void;
+  addEventListener(type: "error", listener: () => void): void;
+  addEventListener(type: "message", listener: (event: { data: unknown }) => void): void;
+}
+
+/** Creates a socket for a URL. Defaults to the native `WebSocket`; injectable for tests. */
+export type SocketFactory = (url: string) => SocketLike;
+
+/** Options for {@link createHarnessClient}. */
+export interface HarnessClientOptions {
+  /** Notified whenever the connection status changes. */
+  readonly onStatusChange?: (status: ConnectionStatus) => void;
+  /** Socket factory override (tests inject a fake). Defaults to native WebSocket. */
+  readonly socketFactory?: SocketFactory;
+}
+
+/** The public client surface: the coarse control verbs plus the event stream. */
+export interface HarnessClient {
+  /** The current connection status. */
+  readonly status: ConnectionStatus;
+  startRun(): Promise<HarnessState>;
+  stopRun(): Promise<HarnessState>;
+  getState(): Promise<HarnessState>;
+  /** Subscribe to the server event stream; returns an unsubscribe function. */
+  subscribe(onEvent: (event: HarnessEvent) => void): () => void;
+  /** Close the underlying socket. */
+  close(): void;
+}
+
+/** The default socket factory using the browser-native WebSocket global. */
+const defaultSocketFactory: SocketFactory = (url) => new WebSocket(url) as unknown as SocketLike;
+
+/**
+ * Create a harness client bound to a WebSocket URL. Requests are correlated to
+ * responses by a monotonically increasing id; the event stream is delivered to
+ * subscribers. Pure framing/correlation is kept free of any DOM specifics (the
+ * socket is injectable) so it is directly unit-testable.
+ *
+ * @param url the harness server URL, e.g. `ws://localhost:8787`
+ * @param options status callback and optional socket factory
+ * @returns the connected client
+ */
+export function createHarnessClient(url: string, options: HarnessClientOptions = {}): HarnessClient {
+  const factory = options.socketFactory ?? defaultSocketFactory;
+  const socket = factory(url);
+
+  let status: ConnectionStatus = "connecting";
+  let nextId = 0;
+  const pending = new Map<string, (response: RpcResponse) => void>();
+  const eventListeners = new Set<(event: HarnessEvent) => void>();
+
+  const setStatus = (next: ConnectionStatus): void => {
+    status = next;
+    options.onStatusChange?.(next);
+  };
+
+  socket.addEventListener("open", () => setStatus("connected"));
+  socket.addEventListener("close", () => setStatus("disconnected"));
+  socket.addEventListener("error", () => setStatus("disconnected"));
+  socket.addEventListener("message", (event) => {
+    if (typeof event.data !== "string") {
+      return;
+    }
+    const decoded = decode(event.data);
+    if (!decoded.ok) {
+      return;
+    }
+    const message = decoded.message;
+    if ("method" in message && message.method === "event") {
+      for (const listener of eventListeners) {
+        listener(message.params);
+      }
+      return;
+    }
+    if ("id" in message) {
+      const resolve = pending.get(message.id);
+      if (resolve !== undefined) {
+        pending.delete(message.id);
+        resolve(message as RpcResponse);
+      }
+    }
+  });
+
+  // send a request and resolve with its correlated result (or reject on error).
+  const call = (method: RpcMethod): Promise<HarnessState> => {
+    const id = String(nextId++);
+    const request: RpcRequest = { id, method };
+    return new Promise<HarnessState>((resolve, reject) => {
+      pending.set(id, (response) => {
+        if (response.error !== undefined) {
+          reject(new Error(response.error.message));
+          return;
+        }
+        resolve(response.result as HarnessState);
+      });
+      socket.send(encode(request));
+    });
+  };
+
+  return {
+    get status(): ConnectionStatus {
+      return status;
+    },
+    startRun: () => call("startRun"),
+    stopRun: () => call("stopRun"),
+    getState: () => call("getState"),
+    subscribe: (onEvent) => {
+      eventListeners.add(onEvent);
+      socket.send(encode({ id: String(nextId++), method: "subscribe" }));
+      return () => {
+        eventListeners.delete(onEvent);
+      };
+    },
+    close: () => socket.close(),
+  };
+}

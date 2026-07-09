@@ -23,6 +23,8 @@
         "packages/language",
         "packages/cli",
         "packages/extension",
+        "packages/harness",
+        "packages/harness-client",
         "packages/app"
   ],
   "devDependencies": {

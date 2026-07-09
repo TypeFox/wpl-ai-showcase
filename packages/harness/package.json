@@ -1,0 +1,44 @@
+{
+    "name": "wpl-harness",
+    "description": "The AI harness: a Node-only WebSocket/JSON-RPC server (ADR-0017). No Electron/preload/DOM deps.",
+    "version": "0.0.1",
+    "type": "module",
+    "engines": {
+        "node": ">=20.10.0",
+        "npm": ">=10.2.3"
+    },
+    "files": [
+        "bin",
+        "out",
+        "src"
+    ],
+    "main": "./out/index.js",
+    "module": "./out/index.js",
+    "bin": {
+        "wpl-harness": "./bin/harness.js"
+    },
+    "exports": {
+        ".": {
+            "types": "./out/index.d.ts",
+            "default": "./out/index.js"
+        },
+        "./protocol": {
+            "types": "./out/protocol.d.ts",
+            "default": "./out/protocol.js"
+        },
+        "./bin/harness.js": "./bin/harness.js"
+    },
+    "scripts": {
+        "clean": "rm -fr *.tsbuildinfo out",
+        "build": "tsc",
+        "build:clean": "npm run clean && npm run build",
+        "start": "node bin/harness.js",
+        "test": "vitest run"
+    },
+    "dependencies": {
+        "ws": "~8.18.0"
+    },
+    "devDependencies": {
+        "@types/ws": "~8.5.0"
+    }
+}

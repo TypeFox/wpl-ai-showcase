@@ -1,0 +1,118 @@
+import { describe, expect, it } from "vitest";
+import { createHarnessClient, type SocketLike } from "../src/index.js";
+import { decode, encode, type RpcNotification, type RpcRequest } from "wpl-harness/protocol";
+
+/**
+ * A controllable fake socket that records sent frames and lets a test drive the
+ * open/message/close events, exercising the client's framing and id-correlation
+ * without a real network.
+ */
+class FakeSocket implements SocketLike {
+  readonly sent: string[] = [];
+  private openHandlers: Array<() => void> = [];
+  private closeHandlers: Array<() => void> = [];
+  private messageHandlers: Array<(event: { data: unknown }) => void> = [];
+
+  send(data: string): void {
+    this.sent.push(data);
+  }
+
+  close(): void {
+    for (const handler of this.closeHandlers) {
+      handler();
+    }
+  }
+
+  addEventListener(type: string, listener: unknown): void {
+    if (type === "open") {
+      this.openHandlers.push(listener as () => void);
+    } else if (type === "close") {
+      this.closeHandlers.push(listener as () => void);
+    } else if (type === "message") {
+      this.messageHandlers.push(listener as (event: { data: unknown }) => void);
+    }
+    // "error" handlers are unused by these tests.
+  }
+
+  fireOpen(): void {
+    for (const handler of this.openHandlers) {
+      handler();
+    }
+  }
+
+  fireMessage(data: string): void {
+    for (const handler of this.messageHandlers) {
+      handler({ data });
+    }
+  }
+
+  /** The last sent frame, decoded as a request. */
+  lastRequest(): RpcRequest {
+    const raw = this.sent[this.sent.length - 1];
+    const decoded = decode(raw);
+    if (!decoded.ok || !("method" in decoded.message)) {
+      throw new Error("last frame was not a request");
+    }
+    return decoded.message as RpcRequest;
+  }
+}
+
+describe("createHarnessClient", () => {
+  it("reports connected on open and disconnected on close", () => {
+    const socket = new FakeSocket();
+    const statuses: string[] = [];
+    const client = createHarnessClient("ws://test", {
+      socketFactory: () => socket,
+      onStatusChange: (s) => statuses.push(s),
+    });
+
+    expect(client.status).toBe("connecting");
+    socket.fireOpen();
+    expect(client.status).toBe("connected");
+    client.close();
+    expect(client.status).toBe("disconnected");
+    expect(statuses).toEqual(["connected", "disconnected"]);
+  });
+
+  it("correlates a response to its request by id", async () => {
+    const socket = new FakeSocket();
+    const client = createHarnessClient("ws://test", { socketFactory: () => socket });
+    socket.fireOpen();
+
+    const pending = client.getState();
+    const request = socket.lastRequest();
+    expect(request.method).toBe("getState");
+
+    socket.fireMessage(encode({ id: request.id, result: { status: "idle", tick: 0 } }));
+    await expect(pending).resolves.toEqual({ status: "idle", tick: 0 });
+  });
+
+  it("rejects when the response carries an error", async () => {
+    const socket = new FakeSocket();
+    const client = createHarnessClient("ws://test", { socketFactory: () => socket });
+    socket.fireOpen();
+
+    const pending = client.startRun();
+    const request = socket.lastRequest();
+    socket.fireMessage(encode({ id: request.id, error: { code: -32601, message: "nope" } }));
+    await expect(pending).rejects.toThrow("nope");
+  });
+
+  it("delivers event-stream notifications to subscribers", () => {
+    const socket = new FakeSocket();
+    const client = createHarnessClient("ws://test", { socketFactory: () => socket });
+    socket.fireOpen();
+
+    const events: string[] = [];
+    client.subscribe((event) => events.push(event.kind));
+    // the subscribe request must have been sent.
+    expect(socket.lastRequest().method).toBe("subscribe");
+
+    const notification: RpcNotification = {
+      method: "event",
+      params: { kind: "tick", state: { status: "running", tick: 1 } },
+    };
+    socket.fireMessage(encode(notification));
+    expect(events).toEqual(["tick"]);
+  });
+});

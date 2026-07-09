@@ -1,0 +1,34 @@
+import { startHarnessServer } from "./server.js";
+
+/**
+ * Standalone entrypoint for the harness server. Reads `HARNESS_PORT` from the
+ * environment (falling back to an OS-assigned ephemeral port), starts the
+ * server, and logs the bound URL. When launched as a forked child (Electron's
+ * sidecar path), it also reports the bound port to its parent over the fork IPC
+ * channel via `process.send`, so the parent can hand it to the renderer.
+ */
+export async function runCli(): Promise<void> {
+  const envPort = process.env["HARNESS_PORT"];
+  const port = envPort === undefined ? 0 : Number.parseInt(envPort, 10);
+  if (Number.isNaN(port)) {
+    throw new Error(`invalid HARNESS_PORT: ${String(envPort)}`);
+  }
+
+  const server = await startHarnessServer({ port });
+  // the standalone process logs its bound URL to stdout for the operator.
+  console.log(`harness listening on ws://localhost:${server.port}`);
+
+  // report the port to the parent when running as a forked sidecar.
+  if (typeof process.send === "function") {
+    process.send({ type: "listening", port: server.port });
+  }
+
+  // keep the process alive and shut down cleanly on termination signals.
+  const shutdown = (): void => {
+    void server.close().finally(() => {
+      process.exit(0);
+    });
+  };
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
+}

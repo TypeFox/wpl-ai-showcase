@@ -1,0 +1,63 @@
+import { describe, expect, it } from "vitest";
+import {
+  RPC_METHOD_NOT_FOUND,
+  RPC_PARSE_ERROR,
+  decode,
+  encode,
+  type RpcNotification,
+  type RpcRequest,
+  type RpcResponse,
+} from "../src/protocol.js";
+
+describe("protocol encode/decode", () => {
+  it("round-trips a request", () => {
+    const request: RpcRequest = { id: "1", method: "startRun" };
+    const decoded = decode(encode(request));
+    expect(decoded.ok).toBe(true);
+    if (decoded.ok) {
+      expect(decoded.message).toEqual(request);
+    }
+  });
+
+  it("round-trips a response", () => {
+    const response: RpcResponse = { id: "1", result: { status: "running", tick: 0 } };
+    const decoded = decode(encode(response));
+    expect(decoded.ok).toBe(true);
+    if (decoded.ok) {
+      expect(decoded.message).toEqual(response);
+    }
+  });
+
+  it("round-trips an event notification", () => {
+    const notification: RpcNotification = {
+      method: "event",
+      params: { kind: "tick", state: { status: "running", tick: 3 } },
+    };
+    const decoded = decode(encode(notification));
+    expect(decoded.ok).toBe(true);
+    if (decoded.ok) {
+      expect(decoded.message).toEqual(notification);
+    }
+  });
+
+  it("reports a parse error for invalid JSON", () => {
+    const decoded = decode("{not json");
+    expect(decoded.ok).toBe(false);
+    if (!decoded.ok) {
+      expect(decoded.error.code).toBe(RPC_PARSE_ERROR);
+    }
+  });
+
+  it("reports method-not-found for an unknown method", () => {
+    const decoded = decode(JSON.stringify({ id: "1", method: "explode" }));
+    expect(decoded.ok).toBe(false);
+    if (!decoded.ok) {
+      expect(decoded.error.code).toBe(RPC_METHOD_NOT_FOUND);
+    }
+  });
+
+  it("rejects a request missing a string id", () => {
+    const decoded = decode(JSON.stringify({ method: "getState" }));
+    expect(decoded.ok).toBe(false);
+  });
+});

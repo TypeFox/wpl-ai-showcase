@@ -9,7 +9,9 @@
   "main": "./out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",
+    "dev:web": "vite --config vite.web.config.ts",
     "build": "npm run typecheck && electron-vite build",
+    "build:web": "vite build --config vite.web.config.ts",
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "lint": "eslint .",
@@ -20,7 +22,9 @@
     "langium": "^4.3.1",
     "monaco-editor": "^0.55.0",
     "react": "^19.2.0",
-    "react-dom": "^19.2.0"
+    "react-dom": "^19.2.0",
+    "wpl-harness": "0.0.1",
+    "wpl-harness-client": "0.0.1"
   },
   "devDependencies": {
     "@ai-hero/sandcastle": "^0.12.0",
