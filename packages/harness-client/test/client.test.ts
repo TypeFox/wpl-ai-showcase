@@ -18,7 +18,15 @@ class FakeSocket implements SocketLike {
     private closeHandlers: Array<() => void> = [];
     private messageHandlers: Array<(event: { data: unknown }) => void> = [];
 
+    /** Whether the socket has fired `open`; mirrors `WebSocket.readyState`. */
+    private isOpen = false;
+
     send(data: string): void {
+        // native WebSocket throws `InvalidStateError` if send is called while
+        // still CONNECTING; the fake reproduces that so the buffering is tested.
+        if (!this.isOpen) {
+            throw new DOMException("still connecting", "InvalidStateError");
+        }
         this.sent.push(data);
     }
 
@@ -42,6 +50,7 @@ class FakeSocket implements SocketLike {
     }
 
     fireOpen(): void {
+        this.isOpen = true;
         for (const handler of this.openHandlers) {
             handler();
         }
@@ -79,6 +88,22 @@ describe("createHarnessClient", () => {
         client.close();
         expect(client.status).toBe("disconnected");
         expect(statuses).toEqual(["connected", "disconnected"]);
+    });
+
+    it("buffers frames sent before open and flushes them on open", () => {
+        const socket = new FakeSocket();
+        const client = createHarnessClient("ws://test", {
+            socketFactory: () => socket,
+        });
+
+        // subscribing while still connecting must not throw, and must not send
+        // yet — the native WebSocket would reject a send in CONNECTING state.
+        expect(() => client.subscribe(() => {})).not.toThrow();
+        expect(socket.sent).toHaveLength(0);
+
+        // on open the buffered subscribe frame is flushed.
+        socket.fireOpen();
+        expect(socket.lastRequest().method).toBe("subscribe");
     });
 
     it("correlates a response to its request by id", async () => {

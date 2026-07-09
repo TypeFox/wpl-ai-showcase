@@ -10,6 +10,7 @@
     "scripts": {
         "clean": "npm run clean --workspaces",
         "build": "tsc -b tsconfig.build.json && npm run build --workspaces",
+        "start": "npm run dev --workspace=wpl-app",
         "lint": "oxlint",
         "format": "biome format .",
         "format:fix": "biome format --write .",

@@ -80,14 +80,44 @@ export function createHarnessClient(
     const pending = new Map<string, (response: RpcResponse) => void>();
     const eventListeners = new Set<(event: HarnessEvent) => void>();
 
+    // outbound frames are buffered until the socket is open. Calling
+    // `WebSocket.send` while the socket is still `CONNECTING` throws an
+    // `InvalidStateError` DOMException, and the React effect subscribes before
+    // the `open` event fires — so we queue here and flush on open.
+    let open = false;
+    const outbox: string[] = [];
+
+    // send now if open, otherwise buffer for the flush on open.
+    const send = (frame: string): void => {
+        if (open) {
+            socket.send(frame);
+            return;
+        }
+        outbox.push(frame);
+    };
+
     const setStatus = (next: ConnectionStatus): void => {
         status = next;
         options.onStatusChange?.(next);
     };
 
-    socket.addEventListener("open", () => setStatus("connected"));
-    socket.addEventListener("close", () => setStatus("disconnected"));
-    socket.addEventListener("error", () => setStatus("disconnected"));
+    socket.addEventListener("open", () => {
+        open = true;
+        setStatus("connected");
+        // flush anything queued while connecting.
+        for (const frame of outbox) {
+            socket.send(frame);
+        }
+        outbox.length = 0;
+    });
+    socket.addEventListener("close", () => {
+        open = false;
+        setStatus("disconnected");
+    });
+    socket.addEventListener("error", () => {
+        open = false;
+        setStatus("disconnected");
+    });
     socket.addEventListener("message", (event) => {
         if (typeof event.data !== "string") {
             return;
@@ -124,7 +154,7 @@ export function createHarnessClient(
                 }
                 resolve(response.result as HarnessState);
             });
-            socket.send(encode(request));
+            send(encode(request));
         });
     };
 
@@ -137,7 +167,7 @@ export function createHarnessClient(
         getState: () => call("getState"),
         subscribe: (onEvent) => {
             eventListeners.add(onEvent);
-            socket.send(encode({ id: String(nextId++), method: "subscribe" }));
+            send(encode({ id: String(nextId++), method: "subscribe" }));
             return () => {
                 eventListeners.delete(onEvent);
             };
