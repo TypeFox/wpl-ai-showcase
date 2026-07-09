@@ -6,7 +6,7 @@ import type { Model } from "wpl-language";
 import { createWplServices, isModel } from "wpl-language";
 
 let services: ReturnType<typeof createWplServices>;
-let parse:    ReturnType<typeof parseHelper<Model>>;
+let parse: ReturnType<typeof parseHelper<Model>>;
 let document: LangiumDocument<Model> | undefined;
 
 beforeAll(async () => {
@@ -19,13 +19,12 @@ beforeAll(async () => {
 
 afterEach(async () => {
     if (document) {
-        clearDocuments(services.shared, [ document ]);
+        clearDocuments(services.shared, [document]);
     }
 });
 
-describe('Linking tests', () => {
-
-    test('linking of greetings', async () => {
+describe("Linking tests", () => {
+    test("linking of greetings", async () => {
         document = await parse(`
             person Langium
             Hello Langium!
@@ -36,8 +35,10 @@ describe('Linking tests', () => {
             //  'checkDocumentValid()' to sort out (critical) typos first,
             // and then evaluate the cross references we're interested in by checking
             //  the referenced AST element as well as for a potential error message;
-            checkDocumentValid(document)
-                || document.parseResult.value.greetings.map(g => g.person.ref?.name || g.person.error?.message).join('\n')
+            checkDocumentValid(document) ||
+                document.parseResult.value.greetings
+                    .map((g) => g.person.ref?.name || g.person.error?.message)
+                    .join("\n"),
         ).toBe(s`
             Langium
         `);
@@ -45,11 +46,16 @@ describe('Linking tests', () => {
 });
 
 function checkDocumentValid(document: LangiumDocument): string | undefined {
-    return document.parseResult.parserErrors.length && s`
+    return (
+        (document.parseResult.parserErrors.length &&
+            s`
         Parser errors:
-          ${document.parseResult.parserErrors.map(e => e.message).join('\n  ')}
-    `
-        || document.parseResult.value === undefined && `ParseResult is 'undefined'.`
-        || !isModel(document.parseResult.value) && `Root AST object is a ${document.parseResult.value.$type}, expected a 'Model'.`
-        || undefined;
+          ${document.parseResult.parserErrors.map((e) => e.message).join("\n  ")}
+    `) ||
+        (document.parseResult.value === undefined &&
+            `ParseResult is 'undefined'.`) ||
+        (!isModel(document.parseResult.value) &&
+            `Root AST object is a ${document.parseResult.value.$type}, expected a 'Model'.`) ||
+        undefined
+    );
 }

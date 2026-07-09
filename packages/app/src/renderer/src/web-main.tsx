@@ -9,10 +9,10 @@ import "./styles.css";
 // (or VITE_HARNESS_URL). This is the only difference between the two targets.
 const container = document.getElementById("root");
 if (!container) {
-  throw new Error("root container missing in index.web.html");
+    throw new Error("root container missing in index.web.html");
 }
 createRoot(container).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
+    <StrictMode>
+        <App />
+    </StrictMode>,
 );

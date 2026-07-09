@@ -4,10 +4,10 @@
 // live telemetry wiring lands with the sim.
 
 const METRIC_GROUPS: readonly string[] = [
-  "Orders / service",
-  "Battery health",
-  "Throughput / flow",
-  "Motion / congestion",
+    "Orders / service",
+    "Battery health",
+    "Throughput / flow",
+    "Motion / congestion",
 ];
 
 /**
@@ -15,14 +15,14 @@ const METRIC_GROUPS: readonly string[] = [
  * diagnostic group headings as placeholders until telemetry is wired in.
  */
 export function MetricsOverlay(): React.JSX.Element {
-  return (
-    <div className="metrics-overlay" data-testid="metrics-overlay">
-      {METRIC_GROUPS.map((group) => (
-        <div key={group} className="metric-group">
-          <span className="metric-group-title">{group}</span>
-          <span className="metric-group-value">—</span>
+    return (
+        <div className="metrics-overlay" data-testid="metrics-overlay">
+            {METRIC_GROUPS.map((group) => (
+                <div key={group} className="metric-group">
+                    <span className="metric-group-title">{group}</span>
+                    <span className="metric-group-value">—</span>
+                </div>
+            ))}
         </div>
-      ))}
-    </div>
-  );
+    );
 }

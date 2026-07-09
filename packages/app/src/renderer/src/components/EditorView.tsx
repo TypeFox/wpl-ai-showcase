@@ -12,19 +12,19 @@ loader.config({ monaco });
  * only mounts the editor with the default policy loaded.
  */
 export function EditorView(): React.JSX.Element {
-  return (
-    <div className="editor-view" data-testid="editor-view">
-      <Editor
-        height="100%"
-        defaultLanguage="plaintext"
-        defaultValue={DEFAULT_POLICY}
-        theme="vs-dark"
-        options={{
-          minimap: { enabled: false },
-          fontSize: 14,
-          readOnly: false,
-        }}
-      />
-    </div>
-  );
+    return (
+        <div className="editor-view" data-testid="editor-view">
+            <Editor
+                height="100%"
+                defaultLanguage="plaintext"
+                defaultValue={DEFAULT_POLICY}
+                theme="vs-dark"
+                options={{
+                    minimap: { enabled: false },
+                    fontSize: 14,
+                    readOnly: false,
+                }}
+            />
+        </div>
+    );
 }

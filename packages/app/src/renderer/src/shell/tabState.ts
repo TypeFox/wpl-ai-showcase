@@ -18,7 +18,7 @@ export const DEFAULT_TAB: RightTab = "sim";
  * @returns the other tab.
  */
 export function toggleTab(current: RightTab): RightTab {
-  return current === "sim" ? "editor" : "sim";
+    return current === "sim" ? "editor" : "sim";
 }
 
 /**
@@ -28,12 +28,12 @@ export function toggleTab(current: RightTab): RightTab {
  * @returns the display label.
  */
 export function tabLabel(tab: RightTab): string {
-  switch (tab) {
-    case "sim":
-      return "Simulation";
-    case "editor":
-      return "Policy Editor";
-  }
+    switch (tab) {
+        case "sim":
+            return "Simulation";
+        case "editor":
+            return "Policy Editor";
+    }
 }
 
 /**
@@ -44,5 +44,5 @@ export function tabLabel(tab: RightTab): string {
  * @returns true when the overlay should render.
  */
 export function isOverlayVisible(tab: RightTab): boolean {
-  return tab === "sim";
+    return tab === "sim";
 }

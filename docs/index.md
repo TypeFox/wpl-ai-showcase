@@ -82,5 +82,10 @@ with the agent loop; for now the tab is user-driven.
 
 Linting is **oxlint** (ADR-0018): a single root pass via `npm run lint`,
 configured by `.oxlintrc.json` at the repo root, with build output and generated
-Langium code excluded. ESLint and its plugins have been removed. Formatting
-(Biome, ADR-0019) is accepted but not yet wired up; there is no formatter yet.
+Langium code excluded. ESLint and its plugins have been removed.
+
+Formatting is **Biome** (ADR-0019): `npm run format` checks and `npm run
+format:fix` applies formatting, configured by `biome.json` at the repo root with
+the same build-output and generated-code paths excluded. Biome uses 4-space
+indentation and runs as a formatter only — its linter and assist actions are
+disabled so oxlint stays the sole linter.

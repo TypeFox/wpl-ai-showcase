@@ -7,13 +7,13 @@ import react from "@vitejs/plugin-react";
 // mounting the identical App via web-main.tsx — so the two targets share one
 // component tree and one harness client.
 export default defineConfig({
-  root: resolve(__dirname),
-  server: { port: 5178 },
-  build: {
-    outDir: resolve(__dirname, "out-web"),
-    rollupOptions: {
-      input: { index: resolve(__dirname, "index.web.html") },
+    root: resolve(__dirname),
+    server: { port: 5178 },
+    build: {
+        outDir: resolve(__dirname, "out-web"),
+        rollupOptions: {
+            input: { index: resolve(__dirname, "index.web.html") },
+        },
     },
-  },
-  plugins: [react()],
+    plugins: [react()],
 });

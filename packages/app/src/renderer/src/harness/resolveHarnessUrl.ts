@@ -9,7 +9,7 @@ export const DEFAULT_HARNESS_URL = "ws://localhost:8787";
 
 /** Shape of the (optional) preload-exposed API this resolver reads. */
 interface HarnessWindowApi {
-  readonly harnessPort?: number;
+    readonly harnessPort?: number;
 }
 
 /**
@@ -23,15 +23,15 @@ interface HarnessWindowApi {
  * @returns the resolved `ws://` URL
  */
 export function resolveHarnessUrl(
-  win: { api?: HarnessWindowApi } = window as { api?: HarnessWindowApi },
-  envUrl?: string,
+    win: { api?: HarnessWindowApi } = window as { api?: HarnessWindowApi },
+    envUrl?: string,
 ): string {
-  const port = win.api?.harnessPort;
-  if (typeof port === "number") {
-    return `ws://localhost:${port}`;
-  }
-  if (envUrl !== undefined && envUrl !== "") {
-    return envUrl;
-  }
-  return DEFAULT_HARNESS_URL;
+    const port = win.api?.harnessPort;
+    if (typeof port === "number") {
+        return `ws://localhost:${port}`;
+    }
+    if (envUrl !== undefined && envUrl !== "") {
+        return envUrl;
+    }
+    return DEFAULT_HARNESS_URL;
 }

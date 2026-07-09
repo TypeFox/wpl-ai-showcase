@@ -1,32 +1,45 @@
-import { type Module, inject } from 'langium';
-import { createDefaultModule, createDefaultSharedModule, type DefaultSharedModuleContext, type LangiumServices, type LangiumSharedServices, type PartialLangiumServices } from 'langium/lsp';
-import { WplGeneratedModule, WplGeneratedSharedModule } from './generated/module.js';
-import { WplValidator, registerValidationChecks } from './wpl-validator.js';
+import { type Module, inject } from "langium";
+import {
+    createDefaultModule,
+    createDefaultSharedModule,
+    type DefaultSharedModuleContext,
+    type LangiumServices,
+    type LangiumSharedServices,
+    type PartialLangiumServices,
+} from "langium/lsp";
+import {
+    WplGeneratedModule,
+    WplGeneratedSharedModule,
+} from "./generated/module.js";
+import { WplValidator, registerValidationChecks } from "./wpl-validator.js";
 
 /**
  * Declaration of custom services - add your own service classes here.
  */
 export type WplAddedServices = {
     validation: {
-        WplValidator: WplValidator
-    }
-}
+        WplValidator: WplValidator;
+    };
+};
 
 /**
  * Union of Langium default services and your custom services - use this as constructor parameter
  * of custom service classes.
  */
-export type WplServices = LangiumServices & WplAddedServices
+export type WplServices = LangiumServices & WplAddedServices;
 
 /**
  * Dependency injection module that overrides Langium default services and contributes the
  * declared custom services. The Langium defaults can be partially specified to override only
  * selected services, while the custom services must be fully specified.
  */
-export const WplModule: Module<WplServices, PartialLangiumServices & WplAddedServices> = {
+export const WplModule: Module<
+    WplServices,
+    PartialLangiumServices & WplAddedServices
+> = {
     validation: {
-        WplValidator: () => new WplValidator()
-    }
+        WplValidator: () => new WplValidator(),
+    },
 };
 
 /**
@@ -45,17 +58,17 @@ export const WplModule: Module<WplServices, PartialLangiumServices & WplAddedSer
  * @returns An object wrapping the shared services and the language-specific services
  */
 export function createWplServices(context: DefaultSharedModuleContext): {
-    shared: LangiumSharedServices,
-    Wpl: WplServices
+    shared: LangiumSharedServices;
+    Wpl: WplServices;
 } {
     const shared = inject(
         createDefaultSharedModule(context),
-        WplGeneratedSharedModule
+        WplGeneratedSharedModule,
     );
     const Wpl = inject(
         createDefaultModule({ shared }),
         WplGeneratedModule,
-        WplModule
+        WplModule,
     );
     shared.ServiceRegistry.register(Wpl);
     registerValidationChecks(Wpl);

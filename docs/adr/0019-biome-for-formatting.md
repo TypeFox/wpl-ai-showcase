@@ -20,4 +20,4 @@ Biome's formatter covers TypeScript, TSX, JSON, and JSONC out of the box; no per
 
 ## Consequences
 
-Editors that rely on the Prettier VS Code extension will need to switch to the Biome extension (`biomejs.biome`) for format-on-save. The Biome config is intentionally minimal at first (defaults + tab-width 2); formatting rules can be tightened later without an ADR, since style choices are easy to reverse.
+Editors that rely on the Prettier VS Code extension will need to switch to the Biome extension (`biomejs.biome`) for format-on-save. The Biome config is intentionally minimal: defaults plus 4-space indentation (`indentStyle: space`, `indentWidth: 4`), the linter and assist actions left disabled so oxlint (ADR-0018) remains the sole linter, and the same build-output and generated-code paths excluded that oxlint ignores. Formatting rules can be tightened later without an ADR, since style choices are easy to reverse.

@@ -11,17 +11,26 @@
         "Programming Languages"
     ],
     "contributes": {
-        "languages": [{
-            "id": "wpl",
-            "aliases": ["WPL", "wpl"],
-            "extensions": [".wpl"],
-            "configuration": "./language-configuration.json"
-        }],
-        "grammars": [{
-            "language": "wpl",
-            "scopeName": "source.wpl",
-            "path": "syntaxes/wpl.tmLanguage.json"
-        }]
+        "languages": [
+            {
+                "id": "wpl",
+                "aliases": [
+                    "WPL",
+                    "wpl"
+                ],
+                "extensions": [
+                    ".wpl"
+                ],
+                "configuration": "./language-configuration.json"
+            }
+        ],
+        "grammars": [
+            {
+                "language": "wpl",
+                "scopeName": "source.wpl",
+                "path": "syntaxes/wpl.tmLanguage.json"
+            }
+        ]
     },
     "main": "./out/extension/main.cjs",
     "scripts": {
@@ -44,6 +53,6 @@
         "esbuild": "~0.28.1"
     },
     "vsce": {
-      "dependencies": false
+        "dependencies": false
     }
 }

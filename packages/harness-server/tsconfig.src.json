@@ -1,13 +1,11 @@
 {
     "extends": "../../tsconfig.json",
     "compilerOptions": {
-      // root config sets noEmit:true for editor/typecheck use; this project
-      // is a referenced project, so it must actually emit js + d.ts
-      "noEmit": false,
-      "rootDir": "src",
-      "outDir": "out"
+        // root config sets noEmit:true for editor/typecheck use; this project
+        // is a referenced project, so it must actually emit js + d.ts
+        "noEmit": false,
+        "rootDir": "src",
+        "outDir": "out"
     },
-    "include": [
-      "src/**/*.ts"
-    ]
-  }
+    "include": ["src/**/*.ts"]
+}

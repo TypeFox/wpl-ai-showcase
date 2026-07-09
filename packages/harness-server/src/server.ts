@@ -4,16 +4,16 @@ import { decode, encode, type RpcNotification } from "./protocol.js";
 
 /** Options for {@link startHarnessServer}. */
 export interface HarnessServerOptions {
-  /** Port to bind; `0` (default) asks the OS for an ephemeral port. */
-  readonly port?: number;
+    /** Port to bind; `0` (default) asks the OS for an ephemeral port. */
+    readonly port?: number;
 }
 
 /** A running harness server, with its bound port and a graceful shutdown. */
 export interface RunningHarnessServer {
-  /** The actual port the server bound to (resolved even when `0` requested). */
-  readonly port: number;
-  /** Close all connections and stop listening. */
-  close(): Promise<void>;
+    /** The actual port the server bound to (resolved even when `0` requested). */
+    readonly port: number;
+    /** Close all connections and stop listening. */
+    close(): Promise<void>;
 }
 
 /**
@@ -29,78 +29,91 @@ export interface RunningHarnessServer {
  * @param options server options (port)
  * @returns a promise resolving once the server is listening
  */
-export function startHarnessServer(options: HarnessServerOptions = {}): Promise<RunningHarnessServer> {
-  const requestedPort = options.port ?? 0;
+export function startHarnessServer(
+    options: HarnessServerOptions = {},
+): Promise<RunningHarnessServer> {
+    const requestedPort = options.port ?? 0;
 
-  return new Promise((resolve, reject) => {
-    const wss = new WebSocketServer({ port: requestedPort, host: "127.0.0.1" });
+    return new Promise((resolve, reject) => {
+        const wss = new WebSocketServer({
+            port: requestedPort,
+            host: "127.0.0.1",
+        });
 
-    wss.on("error", reject);
+        wss.on("error", reject);
 
-    wss.on("connection", (socket: WebSocket) => {
-      const session = new HarnessSession();
-      let unsubscribe: (() => void) | undefined;
+        wss.on("connection", (socket: WebSocket) => {
+            const session = new HarnessSession();
+            let unsubscribe: (() => void) | undefined;
 
-      socket.on("message", (data) => {
-        const decoded = decode(data.toString());
-        if (!decoded.ok) {
-          // reply with a response-shaped error using an empty id — the client
-          // cannot correlate a malformed request, but the socket stays alive.
-          socket.send(encode({ id: "", error: decoded.error }));
-          return;
-        }
+            socket.on("message", (data) => {
+                const decoded = decode(data.toString());
+                if (!decoded.ok) {
+                    // reply with a response-shaped error using an empty id — the client
+                    // cannot correlate a malformed request, but the socket stays alive.
+                    socket.send(encode({ id: "", error: decoded.error }));
+                    return;
+                }
 
-        const message = decoded.message;
-        if (!("method" in message) || message.method === "event") {
-          // the server does not expect responses or notifications inbound.
-          return;
-        }
+                const message = decoded.message;
+                if (!("method" in message) || message.method === "event") {
+                    // the server does not expect responses or notifications inbound.
+                    return;
+                }
 
-        // wire the subscribe stream on first subscribe for this connection.
-        if (message.method === "subscribe" && unsubscribe === undefined) {
-          unsubscribe = session.addEventListener((event) => {
-            const notification: RpcNotification = { method: "event", params: event };
-            socket.send(encode(notification));
-          });
-        }
+                // wire the subscribe stream on first subscribe for this connection.
+                if (
+                    message.method === "subscribe" &&
+                    unsubscribe === undefined
+                ) {
+                    unsubscribe = session.addEventListener((event) => {
+                        const notification: RpcNotification = {
+                            method: "event",
+                            params: event,
+                        };
+                        socket.send(encode(notification));
+                    });
+                }
 
-        socket.send(encode(session.dispatch(message)));
+                socket.send(encode(session.dispatch(message)));
 
-        // starting a run emits a first tick on the subscribe stream so the
-        // tracer proves the event path end-to-end. Real per-tick emission from
-        // the sim loop lands in the walking-skeleton slice.
-        if (message.method === "startRun") {
-          session.emit({ kind: "tick", state: session.getState() });
-        }
-      });
-
-      socket.on("close", () => {
-        if (unsubscribe !== undefined) {
-          unsubscribe();
-          unsubscribe = undefined;
-        }
-      });
-    });
-
-    wss.on("listening", () => {
-      const address = wss.address();
-      if (address === null || typeof address === "string") {
-        reject(new Error("harness server bound to an unexpected address"));
-        return;
-      }
-      resolve({
-        port: address.port,
-        close: () =>
-          new Promise<void>((resolveClose, rejectClose) => {
-            wss.close((err) => {
-              if (err) {
-                rejectClose(err);
-              } else {
-                resolveClose();
-              }
+                // starting a run emits a first tick on the subscribe stream so the
+                // tracer proves the event path end-to-end. Real per-tick emission from
+                // the sim loop lands in the walking-skeleton slice.
+                if (message.method === "startRun") {
+                    session.emit({ kind: "tick", state: session.getState() });
+                }
             });
-          }),
-      });
+
+            socket.on("close", () => {
+                if (unsubscribe !== undefined) {
+                    unsubscribe();
+                    unsubscribe = undefined;
+                }
+            });
+        });
+
+        wss.on("listening", () => {
+            const address = wss.address();
+            if (address === null || typeof address === "string") {
+                reject(
+                    new Error("harness server bound to an unexpected address"),
+                );
+                return;
+            }
+            resolve({
+                port: address.port,
+                close: () =>
+                    new Promise<void>((resolveClose, rejectClose) => {
+                        wss.close((err) => {
+                            if (err) {
+                                rejectClose(err);
+                            } else {
+                                resolveClose();
+                            }
+                        });
+                    }),
+            });
+        });
     });
-  });
 }

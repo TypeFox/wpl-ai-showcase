@@ -5,40 +5,44 @@ import type { ConnectionStatus as ConnectionStatusValue } from "wpl-harness-clie
 // drive the ConnectionStatus component through a fake client whose status we
 // control, asserting the visible "connected ✓" confirmation renders. The
 // client factory is captured so we can invoke its onStatusChange callback.
-let capturedOnStatusChange: ((status: ConnectionStatusValue) => void) | undefined;
+let capturedOnStatusChange:
+    | ((status: ConnectionStatusValue) => void)
+    | undefined;
 
 vi.mock("wpl-harness-client", () => ({
-  createHarnessClient: (
-    _url: string,
-    options: { onStatusChange?: (status: ConnectionStatusValue) => void },
-  ) => {
-    capturedOnStatusChange = options.onStatusChange;
-    return {
-      status: "connecting",
-      startRun: () => Promise.resolve({ status: "running", tick: 0 }),
-      stopRun: () => Promise.resolve({ status: "stopped", tick: 0 }),
-      getState: () => Promise.resolve({ status: "idle", tick: 0 }),
-      subscribe: () => () => undefined,
-      close: () => undefined,
-    };
-  },
+    createHarnessClient: (
+        _url: string,
+        options: { onStatusChange?: (status: ConnectionStatusValue) => void },
+    ) => {
+        capturedOnStatusChange = options.onStatusChange;
+        return {
+            status: "connecting",
+            startRun: () => Promise.resolve({ status: "running", tick: 0 }),
+            stopRun: () => Promise.resolve({ status: "stopped", tick: 0 }),
+            getState: () => Promise.resolve({ status: "idle", tick: 0 }),
+            subscribe: () => () => undefined,
+            close: () => undefined,
+        };
+    },
 }));
 
 // import after the mock is registered.
-const { ConnectionStatus } = await import("../src/renderer/src/components/ConnectionStatus");
+const { ConnectionStatus } = await import(
+    "../src/renderer/src/components/ConnectionStatus"
+);
 const { act } = await import("react");
 
 describe("ConnectionStatus", () => {
-  it("shows connecting initially and connected after the client connects", () => {
-    render(<ConnectionStatus />);
-    const el = screen.getByTestId("harness-status");
-    expect(el.getAttribute("data-status")).toBe("connecting");
-    expect(el.textContent).toContain("connecting");
+    it("shows connecting initially and connected after the client connects", () => {
+        render(<ConnectionStatus />);
+        const el = screen.getByTestId("harness-status");
+        expect(el.getAttribute("data-status")).toBe("connecting");
+        expect(el.textContent).toContain("connecting");
 
-    act(() => {
-      capturedOnStatusChange?.("connected");
+        act(() => {
+            capturedOnStatusChange?.("connected");
+        });
+        expect(el.getAttribute("data-status")).toBe("connected");
+        expect(el.textContent).toContain("connected");
     });
-    expect(el.getAttribute("data-status")).toBe("connected");
-    expect(el.textContent).toContain("connected");
-  });
 });

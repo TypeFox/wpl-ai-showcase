@@ -6,9 +6,9 @@ import { useHarnessConnection } from "../harness/useHarnessConnection";
 
 /** Human-readable label per connection status. */
 const STATUS_LABEL = {
-  connecting: "connecting…",
-  connected: "connected ✓",
-  disconnected: "disconnected",
+    connecting: "connecting…",
+    connected: "connected ✓",
+    disconnected: "disconnected",
 } as const;
 
 /**
@@ -16,12 +16,16 @@ const STATUS_LABEL = {
  * signal: when the seam works, the page shows "connected ✓".
  */
 export function ConnectionStatus(): React.JSX.Element {
-  const { status, url } = useHarnessConnection();
-  return (
-    <p className="harness-status" data-testid="harness-status" data-status={status}>
-      Harness: {STATUS_LABEL[status]}
-      <br />
-      <small>{url}</small>
-    </p>
-  );
+    const { status, url } = useHarnessConnection();
+    return (
+        <p
+            className="harness-status"
+            data-testid="harness-status"
+            data-status={status}
+        >
+            Harness: {STATUS_LABEL[status]}
+            <br />
+            <small>{url}</small>
+        </p>
+    );
 }

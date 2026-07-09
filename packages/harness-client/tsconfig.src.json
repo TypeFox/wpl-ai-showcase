@@ -1,20 +1,16 @@
 {
     "extends": "../../tsconfig.json",
     "compilerOptions": {
-      // this package is the ONE place in the harness family that touches the
-      // DOM: it uses the browser-native `WebSocket` global, so it enables the
-      // DOM lib. The harness server package stays DOM-free per ADR-0017; the
-      // protocol contract is imported from it type-only, so no `ws`/node code
-      // leaks into the browser bundle.
-      "lib": ["ES2022", "DOM", "DOM.Iterable"],
-      "noEmit": false,
-      "rootDir": "src",
-      "outDir": "out"
+        // this package is the ONE place in the harness family that touches the
+        // DOM: it uses the browser-native `WebSocket` global, so it enables the
+        // DOM lib. The harness server package stays DOM-free per ADR-0017; the
+        // protocol contract is imported from it type-only, so no `ws`/node code
+        // leaks into the browser bundle.
+        "lib": ["ES2022", "DOM", "DOM.Iterable"],
+        "noEmit": false,
+        "rootDir": "src",
+        "outDir": "out"
     },
-    "references": [
-      { "path": "../harness-server/tsconfig.src.json" }
-    ],
-    "include": [
-      "src/**/*.ts"
-    ]
-  }
+    "references": [{ "path": "../harness-server/tsconfig.src.json" }],
+    "include": ["src/**/*.ts"]
+}

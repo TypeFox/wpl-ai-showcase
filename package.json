@@ -1,39 +1,42 @@
 {
-  "name": "warehouse-robotics-sim",
-  "version": "1.0.0",
-  "description": "Domain-specific AI showcase: an agent reasons in warehouse-operations terms and edits a policy DSL that drives a live 3D robotics simulation.",
-  "license": "ISC",
-  "author": "montymxb",
-  "private": true,
-  "type": "module",
-  "main": "./out/main/index.js",
-  "scripts": {
-    "clean": "npm run clean --workspaces",
-    "build": "tsc -b tsconfig.build.json && npm run build --workspaces",
-    "lint": "oxlint",
-    "test": "npm run test --workspaces",
-    "sandcastle": "npx tsx .sandcastle/main.ts"
-  },
-  "dependencies": {
-    "@monaco-editor/react": "^4.7.0",
-    "monaco-editor": "^0.55.0",
-    "react": "^19.2.0",
-    "react-dom": "^19.2.0"
-  },
-  "workspaces": [
-    "packages/language",
-    "packages/cli",
-    "packages/extension",
-    "packages/harness-server",
-    "packages/harness-client",
-    "packages/app"
-  ],
-  "devDependencies": {
-    "@ai-hero/sandcastle": "^0.12.0",
-    "@types/node": "^22.10.0",
-    "oxlint": "^1.72.0",
-    "typescript": "~5.9.0",
-    "vite": "^7.1.0",
-    "vitest": "^4.1.9"
-  }
+    "name": "warehouse-robotics-sim",
+    "version": "1.0.0",
+    "description": "Domain-specific AI showcase: an agent reasons in warehouse-operations terms and edits a policy DSL that drives a live 3D robotics simulation.",
+    "license": "ISC",
+    "author": "montymxb",
+    "private": true,
+    "type": "module",
+    "main": "./out/main/index.js",
+    "scripts": {
+        "clean": "npm run clean --workspaces",
+        "build": "tsc -b tsconfig.build.json && npm run build --workspaces",
+        "lint": "oxlint",
+        "format": "biome format .",
+        "format:fix": "biome format --write .",
+        "test": "npm run test --workspaces",
+        "sandcastle": "npx tsx .sandcastle/main.ts"
+    },
+    "dependencies": {
+        "@monaco-editor/react": "^4.7.0",
+        "monaco-editor": "^0.55.0",
+        "react": "^19.2.0",
+        "react-dom": "^19.2.0"
+    },
+    "workspaces": [
+        "packages/language",
+        "packages/cli",
+        "packages/extension",
+        "packages/harness-server",
+        "packages/harness-client",
+        "packages/app"
+    ],
+    "devDependencies": {
+        "@ai-hero/sandcastle": "^0.12.0",
+        "@biomejs/biome": "2.5.2",
+        "@types/node": "^22.10.0",
+        "oxlint": "^1.72.0",
+        "typescript": "~5.9.0",
+        "vite": "^7.1.0",
+        "vitest": "^4.1.9"
+    }
 }

@@ -21,32 +21,36 @@ let harnessProcess: ChildProcess | undefined;
  * @returns the port the harness server is listening on
  */
 function startHarnessSidecar(): Promise<number> {
-  // resolve the harness bin via node resolution so it works from the built app.
-  const harnessBin = require.resolve("wpl-harness-server/bin/harness.js");
-  return new Promise((resolve, reject) => {
-    const child = fork(harnessBin, [], {
-      env: { ...process.env, HARNESS_PORT: "0" },
-      stdio: ["ignore", "inherit", "inherit", "ipc"],
-    });
-    harnessProcess = child;
+    // resolve the harness bin via node resolution so it works from the built app.
+    const harnessBin = require.resolve("wpl-harness-server/bin/harness.js");
+    return new Promise((resolve, reject) => {
+        const child = fork(harnessBin, [], {
+            env: { ...process.env, HARNESS_PORT: "0" },
+            stdio: ["ignore", "inherit", "inherit", "ipc"],
+        });
+        harnessProcess = child;
 
-    child.on("message", (message: unknown) => {
-      if (
-        typeof message === "object" &&
-        message !== null &&
-        (message as { type?: string }).type === "listening"
-      ) {
-        resolve((message as { port: number }).port);
-      }
+        child.on("message", (message: unknown) => {
+            if (
+                typeof message === "object" &&
+                message !== null &&
+                (message as { type?: string }).type === "listening"
+            ) {
+                resolve((message as { port: number }).port);
+            }
+        });
+        child.on("error", reject);
+        child.on("exit", (code) => {
+            if (harnessProcess === child) {
+                harnessProcess = undefined;
+            }
+            reject(
+                new Error(
+                    `harness sidecar exited early with code ${String(code)}`,
+                ),
+            );
+        });
     });
-    child.on("error", reject);
-    child.on("exit", (code) => {
-      if (harnessProcess === child) {
-        harnessProcess = undefined;
-      }
-      reject(new Error(`harness sidecar exited early with code ${String(code)}`));
-    });
-  });
 }
 
 /**
@@ -58,53 +62,53 @@ function startHarnessSidecar(): Promise<number> {
  * @param harnessPort the port the harness sidecar is listening on
  */
 function createWindow(harnessPort: number): void {
-  const window = new BrowserWindow({
-    width: 1440,
-    height: 900,
-    show: false,
-    backgroundColor: "#14161a",
-    webPreferences: {
-      preload: join(currentDir, "../preload/index.mjs"),
-      sandbox: false,
-      additionalArguments: [`--harness-port=${harnessPort}`],
-    },
-  });
+    const window = new BrowserWindow({
+        width: 1440,
+        height: 900,
+        show: false,
+        backgroundColor: "#14161a",
+        webPreferences: {
+            preload: join(currentDir, "../preload/index.mjs"),
+            sandbox: false,
+            additionalArguments: [`--harness-port=${harnessPort}`],
+        },
+    });
 
-  window.on("ready-to-show", () => {
-    window.show();
-  });
+    window.on("ready-to-show", () => {
+        window.show();
+    });
 
-  const rendererUrl = process.env["ELECTRON_RENDERER_URL"];
-  if (rendererUrl) {
-    void window.loadURL(rendererUrl);
-  } else {
-    void window.loadFile(join(currentDir, "../renderer/index.html"));
-  }
+    const rendererUrl = process.env["ELECTRON_RENDERER_URL"];
+    if (rendererUrl) {
+        void window.loadURL(rendererUrl);
+    } else {
+        void window.loadFile(join(currentDir, "../renderer/index.html"));
+    }
 }
 
 void app.whenReady().then(async () => {
-  const harnessPort = await startHarnessSidecar();
-  createWindow(harnessPort);
+    const harnessPort = await startHarnessSidecar();
+    createWindow(harnessPort);
 
-  // on macOS re-create a window when the dock icon is clicked and none are open.
-  app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow(harnessPort);
-    }
-  });
+    // on macOS re-create a window when the dock icon is clicked and none are open.
+    app.on("activate", () => {
+        if (BrowserWindow.getAllWindows().length === 0) {
+            createWindow(harnessPort);
+        }
+    });
 });
 
 // quit when all windows are closed, except on macOS where apps stay resident.
 app.on("window-all-closed", () => {
-  if (process.platform !== "darwin") {
-    app.quit();
-  }
+    if (process.platform !== "darwin") {
+        app.quit();
+    }
 });
 
 // tear down the harness sidecar when the app quits.
 app.on("before-quit", () => {
-  if (harnessProcess !== undefined) {
-    harnessProcess.kill();
-    harnessProcess = undefined;
-  }
+    if (harnessProcess !== undefined) {
+        harnessProcess.kill();
+        harnessProcess = undefined;
+    }
 });

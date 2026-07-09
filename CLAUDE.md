@@ -106,6 +106,8 @@ the workspaces; per-package scripts do the specific work.
 npm install          # install all workspace dependencies (Node pinned in .nvmrc)
 npm run build        # tsc -b (project refs) then `build` in every workspace
 npm run lint         # oxlint across the whole repo (single root pass)
+npm run format       # biome format check across the whole repo
+npm run format:fix   # biome format, applied in place
 npm test             # run `test` (vitest) in every workspace
 npm run clean        # clean build output across workspaces
 npm run sandcastle   # run the .sandcastle harness
@@ -131,8 +133,12 @@ so tests and typecheck run standalone; `langium:generate` regenerates it.
 are gone; the repo lints in a single root pass via `npm run lint` (`oxlint`)
 configured by `.oxlintrc.json` at the root. Build output (`out/`, `out-web/`,
 `dist/`) and generated Langium code (`**/generated/**`) are excluded there.
-Formatting (Biome, ADR-0019) is *accepted but not yet wired up* — the code has
-no formatter yet. When you touch tooling, move it toward that ADR.
+**Formatting is Biome (ADR-0019).** `npm run format` checks and
+`npm run format:fix` applies 4-space formatting across the repo, configured by
+`biome.json` at the root with the same build-output and generated-code paths
+excluded as oxlint. Biome runs as a *formatter only* — its linter and assist
+actions are disabled so oxlint stays the sole linter. Run `format:fix` (or wire
+up format-on-save with the `biomejs.biome` editor extension) before committing.
 
 ## Architecture Overview
 

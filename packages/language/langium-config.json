@@ -4,9 +4,7 @@
         {
             "id": "wpl",
             "grammar": "src/wpl.langium",
-            "fileExtensions": [
-                "wpl"
-            ],
+            "fileExtensions": ["wpl"],
             "textMate": {
                 "out": "syntaxes/wpl.tmLanguage.json"
             }

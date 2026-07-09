@@ -117,6 +117,8 @@ Requires Node.js (see [`.nvmrc`](./.nvmrc)).
 npm install               # install all workspace dependencies
 npm run build             # tsc -b, then build every workspace
 npm run lint              # oxlint across the whole repo
+npm run format            # biome format check (CI)
+npm run format:fix        # biome format, applied in place
 npm test                  # run the vitest suites across workspaces
 npm run dev -w wpl-app    # launch the Electron app (two-pane shell)
 npm run dev:web -w wpl-app  # launch the web target via Vite
@@ -129,7 +131,10 @@ placeholders at this stage — the scaffold establishes the seams every later
 slice plugs into.
 
 Linting is oxlint (ADR-0018), run in a single root pass with `npm run lint`.
-Formatting (Biome, ADR-0019) is decided and landing next.
+Formatting is Biome (ADR-0019): `npm run format` checks and `npm run format:fix`
+applies 4-space formatting across the repo, configured by `biome.json` at the
+root. Biome runs as a formatter only — the linter is left disabled so oxlint
+stays the sole linter.
 
 ## Project Layout
 

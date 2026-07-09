@@ -9,26 +9,26 @@ import { ConnectionStatus } from "./ConnectionStatus";
  * plus the live harness connection status (ADR-0017 seam).
  */
 export function LeftPanel(): React.JSX.Element {
-  return (
-    <aside className="left-panel" data-testid="left-panel">
-      <h1 className="left-panel-title">Warehouse Robotics Sim</h1>
-      <section className="left-panel-section">
-        <h2>Harness</h2>
-        <ConnectionStatus />
-      </section>
-      <section className="left-panel-section">
-        <h2>AI Workflow</h2>
-        <p className="placeholder">
-          Ask the agent to improve the policy — the scripted workflow lands in a
-          later slice.
-        </p>
-      </section>
-      <section className="left-panel-section">
-        <h2>Controls</h2>
-        <p className="placeholder">
-          Scenario dials and the reseed control land in a later slice.
-        </p>
-      </section>
-    </aside>
-  );
+    return (
+        <aside className="left-panel" data-testid="left-panel">
+            <h1 className="left-panel-title">Warehouse Robotics Sim</h1>
+            <section className="left-panel-section">
+                <h2>Harness</h2>
+                <ConnectionStatus />
+            </section>
+            <section className="left-panel-section">
+                <h2>AI Workflow</h2>
+                <p className="placeholder">
+                    Ask the agent to improve the policy — the scripted workflow
+                    lands in a later slice.
+                </p>
+            </section>
+            <section className="left-panel-section">
+                <h2>Controls</h2>
+                <p className="placeholder">
+                    Scenario dials and the reseed control land in a later slice.
+                </p>
+            </section>
+        </aside>
+    );
 }

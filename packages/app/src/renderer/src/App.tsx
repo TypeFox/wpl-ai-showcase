@@ -10,14 +10,17 @@ import { DEFAULT_TAB, type RightTab } from "./shell/tabState";
  * user-driven.
  */
 export function App(): React.JSX.Element {
-  const [activeTab, setActiveTab] = useState<RightTab>(DEFAULT_TAB);
+    const [activeTab, setActiveTab] = useState<RightTab>(DEFAULT_TAB);
 
-  return (
-    <div className="app-shell" data-testid="app-shell">
-      <LeftPanel />
-      <main className="right-pane">
-        <TabbedSurface activeTab={activeTab} onSelectTab={setActiveTab} />
-      </main>
-    </div>
-  );
+    return (
+        <div className="app-shell" data-testid="app-shell">
+            <LeftPanel />
+            <main className="right-pane">
+                <TabbedSurface
+                    activeTab={activeTab}
+                    onSelectTab={setActiveTab}
+                />
+            </main>
+        </div>
+    );
 }

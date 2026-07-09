@@ -9,24 +9,27 @@ import { resolveHarnessUrl } from "./resolveHarnessUrl";
  *
  * @returns the current connection status and the resolved URL it connected to
  */
-export function useHarnessConnection(): { status: ConnectionStatus; url: string } {
-  const [status, setStatus] = useState<ConnectionStatus>("connecting");
-  const url = resolveHarnessUrl(undefined, import.meta.env.VITE_HARNESS_URL);
+export function useHarnessConnection(): {
+    status: ConnectionStatus;
+    url: string;
+} {
+    const [status, setStatus] = useState<ConnectionStatus>("connecting");
+    const url = resolveHarnessUrl(undefined, import.meta.env.VITE_HARNESS_URL);
 
-  useEffect(() => {
-    const client = createHarnessClient(url, {
-      onStatusChange: (next) => {
-        setStatus(next);
-        // confirm the request/response round-trip once connected.
-        if (next === "connected") {
-          void client.getState();
-        }
-      },
-    });
-    return () => {
-      client.close();
-    };
-  }, [url]);
+    useEffect(() => {
+        const client = createHarnessClient(url, {
+            onStatusChange: (next) => {
+                setStatus(next);
+                // confirm the request/response round-trip once connected.
+                if (next === "connected") {
+                    void client.getState();
+                }
+            },
+        });
+        return () => {
+            client.close();
+        };
+    }, [url]);
 
-  return { status, url };
+    return { status, url };
 }
