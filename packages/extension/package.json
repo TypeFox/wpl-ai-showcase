@@ -23,9 +23,6 @@
             "path": "syntaxes/wpl.tmLanguage.json"
         }]
     },
-    "activationEvents": [
-        "onLanguage:wpl"
-    ],
     "main": "./out/extension/main.cjs",
     "scripts": {
         "clean": "rm -fr *.tsbuildinfo out syntaxes",
@@ -33,7 +30,8 @@
         "build:prepare": "mkdir -p ./syntaxes/ && cp -f ../language/syntaxes/wpl.tmLanguage.json ./syntaxes/wpl.tmLanguage.json",
         "build": "npm run build:prepare && tsc -b tsconfig.json && node esbuild.mjs",
         "build:clean": "npm run clean && npm run build",
-        "watch": "npm run build:prepare && concurrently -n tsc,esbuild -c blue,yellow \"tsc -b tsconfig.json --watch\" \"node esbuild.mjs --watch\""
+        "watch": "npm run build:prepare && concurrently -n tsc,esbuild -c blue,yellow \"tsc -b tsconfig.json --watch\" \"node esbuild.mjs --watch\"",
+        "test": "echo 'No tests'"
     },
     "dependencies": {
         "wpl-language": "0.0.1",
