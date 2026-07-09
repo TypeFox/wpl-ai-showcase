@@ -1,5 +1,5 @@
 {
-    "name": "wpl-harness",
+    "name": "wpl-harness-server",
     "description": "The AI harness: a Node-only WebSocket/JSON-RPC server (ADR-0017). No Electron/preload/DOM deps.",
     "version": "0.0.1",
     "type": "module",
@@ -15,7 +15,7 @@
     "main": "./out/index.js",
     "module": "./out/index.js",
     "bin": {
-        "wpl-harness": "./bin/harness.js"
+        "wpl-harness-server": "./bin/harness.js"
     },
     "exports": {
         ".": {

@@ -12,7 +12,7 @@
       "outDir": "out"
     },
     "references": [
-      { "path": "../harness/tsconfig.src.json" }
+      { "path": "../harness-server/tsconfig.src.json" }
     ],
     "include": [
       "src/**/*.ts"

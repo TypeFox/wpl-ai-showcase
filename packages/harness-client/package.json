@@ -26,6 +26,6 @@
         "test": "vitest run"
     },
     "dependencies": {
-        "wpl-harness": "0.0.1"
+        "wpl-harness-server": "0.0.1"
     }
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createHarnessClient, type SocketLike } from "../src/index.js";
-import { decode, encode, type RpcNotification, type RpcRequest } from "wpl-harness/protocol";
+import { decode, encode, type RpcNotification, type RpcRequest } from "wpl-harness-server/protocol";
 
 /**
  * A controllable fake socket that records sent frames and lets a test drive the

@@ -6,7 +6,7 @@ import {
   type RpcMethod,
   type RpcRequest,
   type RpcResponse,
-} from "wpl-harness/protocol";
+} from "wpl-harness-server/protocol";
 
 // the ONE shared WebSocket client for the harness seam (ADR-0017). This exact
 // module is imported identically by the web front-end and the Electron

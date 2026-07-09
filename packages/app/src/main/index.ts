@@ -22,7 +22,7 @@ let harnessProcess: ChildProcess | undefined;
  */
 function startHarnessSidecar(): Promise<number> {
   // resolve the harness bin via node resolution so it works from the built app.
-  const harnessBin = require.resolve("wpl-harness/bin/harness.js");
+  const harnessBin = require.resolve("wpl-harness-server/bin/harness.js");
   return new Promise((resolve, reject) => {
     const child = fork(harnessBin, [], {
       env: { ...process.env, HARNESS_PORT: "0" },

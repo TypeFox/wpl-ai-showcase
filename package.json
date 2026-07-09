@@ -23,7 +23,7 @@
         "packages/language",
         "packages/cli",
         "packages/extension",
-        "packages/harness",
+        "packages/harness-server",
         "packages/harness-client",
         "packages/app"
   ],

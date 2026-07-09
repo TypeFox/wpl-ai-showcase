@@ -22,7 +22,7 @@ editor, one at a time, with a metrics overlay pinned over the sim only.
 
 ## What's in the folder?
 
-- [package.json](./package.json) - The manifest. Depends on `wpl-harness` and
+- [package.json](./package.json) - The manifest. Depends on `wpl-harness-server` and
   `wpl-harness-client`, React, and Monaco.
 - [tsconfig.json](./tsconfig.json) - The browser-target compiler config (DOM lib,
   `react-jsx`) extending the [base config](../../tsconfig.json).
@@ -83,4 +83,4 @@ npm run lint       # eslint
 ```
 
 For the web target, start the harness first (see the
-[`wpl-harness`](../harness) README), then run `npm run dev:web`.
+[`wpl-harness-server`](../harness) README), then run `npm run dev:web`.
