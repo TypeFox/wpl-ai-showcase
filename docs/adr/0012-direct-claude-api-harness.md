@@ -12,4 +12,4 @@ An off-the-shelf SDK or ACP integration would be less code to write. But a small
 
 ## Consequences
 
-We own the loop, retries, and prompt assembly. The tool surface is intentionally minimal and sim-specific — notably it excludes the reseed control (ADR-0011). Because it is direct-API, it must run in a trusted local process (ADR-0002).
+We own the loop, retries, and prompt assembly. The tool surface is intentionally minimal and sim-specific — notably it excludes the reseed control (ADR-0011). Because it is direct-API, it must run in a trusted local process (ADR-0002, now the harness server of ADR-0017).

@@ -5,7 +5,7 @@ These record decisions for the Warehouse Robotics Sim (Slot 2) that are hard to 
 | # | Decision |
 |---|----------|
 | [0001](0001-standalone-from-langium-studio.md) | Slot 2 is standalone, not a shared codebase with Slot 1 |
-| [0002](0002-electron-not-pure-web.md) | Ship as an Electron app, not pure web (so the AI harness runs locally) |
+| [0002](0002-electron-not-pure-web.md) | ~~Ship as an Electron app, not pure web~~ (superseded by ADR-0017) |
 | [0003](0003-single-stack-punt-performance.md) | One TypeScript stack; defer performance work until it bites |
 | [0004](0004-per-robot-rule-dsl-no-dispatch-tier.md) | Single per-robot rule DSL, no programmable dispatch tier |
 | [0005](0005-hand-rolled-type-checker-not-typir.md) | Hand-rolled type checker over the AST, not Typir |
@@ -20,6 +20,7 @@ These record decisions for the Warehouse Robotics Sim (Slot 2) that are hard to 
 | [0014](0014-telemetry-digest-is-strictly-factual.md) | Telemetry digest surfaces symptoms only, never diagnoses |
 | [0015](0015-compile-policy-to-json-strategy-artifact.md) | Compile policy to a JSON strategy artifact; decouple sim from grammar |
 | [0016](0016-two-pane-auto-switching-ui.md) | Two-pane UI; right pane is sim XOR editor, auto-switching with AI activity |
+| [0017](0017-harness-behind-ws-rpc-seam-thin-clients.md) | Harness behind a WebSocket/JSON-RPC seam; web and Electron are both thin clients |
 
 ---
 
