@@ -4,7 +4,14 @@
 // so this module is a thin, stateless-per-frame drawer over a small instanced
 // pipeline. It touches WebGPU only; the projection math lives in simRender.ts.
 
-import { projectIso, type RobotFrame } from "./simRender";
+import {
+    buildTopologyTiles,
+    itemColorRgba,
+    projectIso,
+    type RobotFrame,
+    type SceneTile,
+    type Topology,
+} from "./simRender";
 import type { GridDims } from "wpl-harness-server/protocol";
 
 // a single unit quad (two triangles) in clip-independent local space; the
@@ -161,14 +168,22 @@ export class WebGpuSimRenderer {
     }
 
     /**
-     * Render one frame: the grid footprint as a large flat diamond, plus each
-     * robot as a smaller diamond tile. The scene is centered in the canvas by a
+     * Render one frame: the grid footprint as a large flat diamond, the fixed
+     * I/O topology (input slot, dropoff band, storage blocks), plus each robot
+     * as a smaller diamond tile. The scene is centered in the canvas by a
      * uniform offset so the fixed camera keeps the whole warehouse in view.
      *
      * @param robots interpolated robot positions for this frame
      * @param grid the grid dimensions
+     * @param topology the fixed input/dropoff/storage layout to visualize
+     * @param carryingById item color carried per robot id (tints carrying robots)
      */
-    draw(robots: readonly RobotFrame[], grid: GridDims): void {
+    draw(
+        robots: readonly RobotFrame[],
+        grid: GridDims,
+        topology: Topology,
+        carryingById: ReadonlyMap<number, string | undefined>,
+    ): void {
         const canvas = this.context.canvas as HTMLCanvasElement;
         const width = canvas.width;
         const height = canvas.height;
@@ -179,7 +194,13 @@ export class WebGpuSimRenderer {
         // center: grid center cell projected to screen, then shifted to canvas mid.
         const center = projectIso(grid.width / 2, grid.height / 2, tile);
 
-        const instances = this.buildInstances(robots, grid, tile);
+        const instances = this.buildInstances(
+            robots,
+            grid,
+            tile,
+            topology,
+            carryingById,
+        );
         this.uploadInstances(instances.data);
 
         this.device.queue.writeBuffer(
@@ -215,13 +236,21 @@ export class WebGpuSimRenderer {
         this.device.queue.submit([encoder.finish()]);
     }
 
-    /** Build the per-instance data: grid footprint tile + one tile per robot. */
+    /**
+     * Build the per-instance data in painter order: grid footprint, then the
+     * fixed I/O topology (floor markings + storage blocks), then one tile per
+     * robot on top.
+     */
     private buildInstances(
         robots: readonly RobotFrame[],
         grid: GridDims,
         tile: number,
+        topology: Topology,
+        carryingById: ReadonlyMap<number, string | undefined>,
     ): { data: Float32Array<ArrayBuffer>; count: number } {
-        const count = 1 + robots.length;
+        const topologyTiles = buildTopologyTiles(topology, tile);
+        const robotTiles = this.buildRobotTiles(robots, tile, carryingById);
+        const count = 1 + topologyTiles.length + robotTiles.length;
         const data = new Float32Array(count * FLOATS_PER_INSTANCE);
 
         // instance 0: the grid footprint, a dim diamond spanning the whole grid.
@@ -237,27 +266,55 @@ export class WebGpuSimRenderer {
             [0.16, 0.18, 0.24, 1],
         );
 
-        // robot tiles, sized a little under a cell so they read as distinct.
-        for (let i = 0; i < robots.length; i += 1) {
-            const robot = robots[i];
-            if (robot === undefined) {
-                continue;
-            }
-            const p = projectIso(robot.x, robot.y, tile);
-            const color = ROBOT_COLORS[robot.id % ROBOT_COLORS.length] ?? [
-                1, 1, 1,
-            ];
-            this.writeInstance(
-                data,
-                i + 1,
-                p.sx,
-                p.sy,
-                tile * 0.9,
-                tile * 0.55,
-                [color[0], color[1], color[2], 1],
-            );
+        // painter order: topology floor/blocks first, then robots on top.
+        let next = 1;
+        for (const t of [...topologyTiles, ...robotTiles]) {
+            this.writeInstance(data, next, t.cx, t.cy, t.hx, t.hy, t.color);
+            next += 1;
         }
         return { data, count };
+    }
+
+    /**
+     * Build the robot tiles: each robot keeps its stable palette color so its
+     * identity stays legible, and a carrying robot gets a small marker dot on
+     * top tinted by the carried item's color (white when the item is unknown).
+     */
+    private buildRobotTiles(
+        robots: readonly RobotFrame[],
+        tile: number,
+        carryingById: ReadonlyMap<number, string | undefined>,
+    ): SceneTile[] {
+        const tiles: SceneTile[] = [];
+        for (const robot of robots) {
+            const p = projectIso(robot.x, robot.y, tile);
+            const c = ROBOT_COLORS[robot.id % ROBOT_COLORS.length] ?? [1, 1, 1];
+            tiles.push({
+                cx: p.sx,
+                cy: p.sy,
+                hx: tile * 0.9,
+                hy: tile * 0.55,
+                color: [c[0], c[1], c[2], 1],
+            });
+
+            // carried-item marker: a small dot centered on the robot. When the
+            // robot is carrying but the item color is unknown, a white dot still
+            // signals "carrying"; when not carrying, no dot is drawn.
+            if (carryingById.has(robot.id)) {
+                const carrying = carryingById.get(robot.id);
+                tiles.push({
+                    cx: p.sx,
+                    cy: p.sy - tile * 0.15,
+                    hx: tile * 0.3,
+                    hy: tile * 0.18,
+                    color:
+                        carrying === undefined
+                            ? [1, 1, 1, 1]
+                            : itemColorRgba(carrying),
+                });
+            }
+        }
+        return tiles;
     }
 
     /** Write one instance's center/halfSize/color into the packed array. */

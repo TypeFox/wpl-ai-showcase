@@ -87,12 +87,33 @@ export function SimView(): React.JSX.Element {
                     if (win !== undefined) {
                         const t =
                             (performance.now() - win.at) / TICK_DURATION_MS;
+                        const state = win.current;
                         const robots = interpolateRobots(
                             win.prev.robots,
-                            win.current.robots,
+                            state.robots,
                             t,
                         );
-                        renderer.draw(robots, win.current.grid);
+                        // carrying robots -> their carried item color, keyed by
+                        // id; presence in the map means "carrying" (Sim 2a).
+                        const carryingById = new Map<
+                            number,
+                            string | undefined
+                        >();
+                        for (const robot of state.robots) {
+                            if (robot.activity === "toDropoff") {
+                                carryingById.set(robot.id, robot.carrying);
+                            }
+                        }
+                        renderer.draw(
+                            robots,
+                            state.grid,
+                            {
+                                inputSlot: state.inputSlot,
+                                dropoff: state.dropoff,
+                                storage: state.storage,
+                            },
+                            carryingById,
+                        );
                     }
                     frame = requestAnimationFrame(loop);
                 };
