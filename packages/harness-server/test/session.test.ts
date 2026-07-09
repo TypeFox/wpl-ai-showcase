@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { HarnessSession } from "../src/session.js";
+import { DEFAULT_GRID_SIZE } from "../src/sim.js";
 import {
     RPC_METHOD_NOT_FOUND,
     type HarnessState,
@@ -14,7 +15,10 @@ describe("HarnessSession.dispatch", () => {
         const state = response.result as HarnessState;
         expect(state.status).toBe("idle");
         expect(state.tick).toBe(0);
-        expect(state.grid).toEqual({ width: 256, height: 256 });
+        expect(state.grid).toEqual({
+            width: DEFAULT_GRID_SIZE,
+            height: DEFAULT_GRID_SIZE,
+        });
         expect(state.robots).toHaveLength(8);
     });
 

@@ -1,5 +1,5 @@
 // the quantized-grid tick engine (ADR-0007, ADR-0008, ADR-0009). This is the
-// pure, transport-free core of the sim: a discrete ~256x256 grid on which N
+// pure, transport-free core of the sim: a discrete 64x64 grid on which N
 // robots take exactly one action per tick. Robots evaluate SEQUENTIALLY in
 // index order 0->7 and each action COMMITS before the next robot evaluates, so
 // there are no claim races or move conflicts and the whole sim is deterministic
@@ -21,8 +21,14 @@
 /** The target robot count for the demo (ADR-0008: 8 robots, index order 0->7). */
 export const ROBOT_COUNT = 8;
 
-/** Default grid edge length — the ~256x256 quantized grid (ADR-0007). */
-export const DEFAULT_GRID_SIZE = 256;
+/**
+ * Default grid edge length. The demo runs a 64x64 quantized grid (ADR-0007) —
+ * coarser than the earlier 256x256 and plenty for the demo. All layout math
+ * (I/O zones, storage band, dropoff span) is derived from the grid dimensions,
+ * so this is the single knob to change the granularity; the renderer follows
+ * automatically from the snapshot's grid dims.
+ */
+export const DEFAULT_GRID_SIZE = 64;
 
 /**
  * Default path-cache freshness knob (ADR-0009). A robot's cached path is

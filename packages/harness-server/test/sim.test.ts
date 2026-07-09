@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GridSim, ROBOT_COUNT } from "../src/sim.js";
+import { DEFAULT_GRID_SIZE, GridSim, ROBOT_COUNT } from "../src/sim.js";
 
 describe("GridSim initial state", () => {
     it("places the configured number of robots inside the grid bounds", () => {
@@ -17,10 +17,13 @@ describe("GridSim initial state", () => {
         }
     });
 
-    it("defaults to 8 robots on a 256x256 grid", () => {
+    it("defaults to 8 robots on a DEFAULT_GRID_SIZE-square grid", () => {
         const sim = new GridSim();
         const state = sim.snapshot();
-        expect(state.grid).toEqual({ width: 256, height: 256 });
+        expect(state.grid).toEqual({
+            width: DEFAULT_GRID_SIZE,
+            height: DEFAULT_GRID_SIZE,
+        });
         expect(state.robots).toHaveLength(ROBOT_COUNT);
     });
 

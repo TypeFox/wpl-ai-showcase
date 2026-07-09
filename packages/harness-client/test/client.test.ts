@@ -162,6 +162,15 @@ describe("createHarnessClient", () => {
                     tick: 1,
                     grid: { width: 256, height: 256 },
                     robots: [],
+                    inputSlot: {
+                        x: 0,
+                        y: 0,
+                    },
+                    delivered: 0,
+                    dropoff: [],
+                    orders: [],
+                    storage: [],
+                    runId: undefined,
                 },
             },
         };

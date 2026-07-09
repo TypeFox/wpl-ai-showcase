@@ -4,7 +4,9 @@ status: accepted
 
 # Simulate on a quantized grid at tick granularity; interpolate motion in the render layer
 
-The sim runs on a **quantized fixed grid (~256×256)** where all actions and telemetry are reported at tick/cell granularity, and robots move exactly one cell per tick. The **visual layer interpolates** between tick states so motion looks continuous over the discrete model.
+The sim runs on a **quantized fixed grid** where all actions and telemetry are reported at tick/cell granularity, and robots move exactly one cell per tick. The **visual layer interpolates** between tick states so motion looks continuous over the discrete model.
+
+The exact edge length is a tuning knob, not part of this decision — the demo currently runs a **64×64** grid (`DEFAULT_GRID_SIZE` in `packages/harness-server/src/sim.ts`); all layout is derived from the grid dimensions, so changing that constant rescales the sim and the renderer follows.
 
 ## Considered Options
 
