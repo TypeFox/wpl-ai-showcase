@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState } from "react";
+import { useSimRun } from "../sim/useSimRun";
+import { interpolateRobots } from "../sim/simRender";
+import { WebGpuSimRenderer } from "../sim/webgpuRenderer";
 
-// mounts a WebGPU-capable canvas for the 3D warehouse renderer. The renderer
-// itself (isometric camera, robots, grid) lands in a later slice; this slice
-// only proves the canvas mounts and a WebGPU device can be acquired without
-// error, degrading gracefully where WebGPU is unavailable.
+// the 3D simulation view: a WebGPU isometric render of the quantized grid and
+// the robots (ADR-0007). The discrete tick snapshots arrive over the harness
+// seam; this view interpolates between the last two ticks each animation frame
+// so motion looks continuous, and exposes a Run/Pause control. It degrades
+// gracefully (a status label, no throw) wherever WebGPU is unavailable.
 
 type GpuStatus = "initializing" | "ready" | "unavailable" | "error";
 
@@ -14,13 +18,29 @@ const STATUS_LABEL: Record<GpuStatus, string> = {
     error: "WebGPU initialization failed",
 };
 
+/** The wall-clock duration of one sim tick, matching the server tick interval. */
+const TICK_DURATION_MS = 250;
+
 /**
- * The 3D simulation view. Mounts a canvas and attempts to acquire a WebGPU
- * device, reporting status without throwing when WebGPU is missing.
+ * The 3D simulation view. Mounts a WebGPU canvas, drives the sim over the
+ * harness seam, and renders interpolated robot motion under a fixed isometric
+ * camera. Reports GPU status without throwing when WebGPU is missing.
  */
 export function SimView(): React.JSX.Element {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const [status, setStatus] = useState<GpuStatus>("initializing");
+    const {
+        connection,
+        running,
+        window: tickWindow,
+        start,
+        stop,
+    } = useSimRun();
+
+    // keep the latest tick window in a ref so the animation loop reads it
+    // without re-subscribing the rAF callback on every tick.
+    const windowRef = useRef(tickWindow);
+    windowRef.current = tickWindow;
 
     useEffect(() => {
         const canvas = canvasRef.current;
@@ -28,9 +48,11 @@ export function SimView(): React.JSX.Element {
             return;
         }
         let cancelled = false;
+        let renderer: WebGpuSimRenderer | undefined;
+        let frame = 0;
 
-        // acquire a device and configure the canvas context. Every failure path
-        // sets a status rather than throwing so the shell stays alive.
+        // acquire a device, build the renderer, and run the interpolated draw
+        // loop. Every failure path sets a status rather than throwing.
         async function initWebGpu(target: HTMLCanvasElement): Promise<void> {
             if (!navigator.gpu) {
                 setStatus("unavailable");
@@ -48,14 +70,33 @@ export function SimView(): React.JSX.Element {
                     setStatus("unavailable");
                     return;
                 }
-                context.configure({
-                    device,
-                    format: navigator.gpu.getPreferredCanvasFormat(),
-                    alphaMode: "opaque",
-                });
-                if (!cancelled) {
-                    setStatus("ready");
+                const format = navigator.gpu.getPreferredCanvasFormat();
+                context.configure({ device, format, alphaMode: "opaque" });
+                if (cancelled) {
+                    return;
                 }
+                renderer = new WebGpuSimRenderer(device, context, format);
+                setStatus("ready");
+
+                const loop = (): void => {
+                    if (cancelled || renderer === undefined) {
+                        return;
+                    }
+                    resizeCanvas(target);
+                    const win = windowRef.current;
+                    if (win !== undefined) {
+                        const t =
+                            (performance.now() - win.at) / TICK_DURATION_MS;
+                        const robots = interpolateRobots(
+                            win.prev.robots,
+                            win.current.robots,
+                            t,
+                        );
+                        renderer.draw(robots, win.current.grid);
+                    }
+                    frame = requestAnimationFrame(loop);
+                };
+                frame = requestAnimationFrame(loop);
             } catch {
                 if (!cancelled) {
                     setStatus("error");
@@ -66,6 +107,8 @@ export function SimView(): React.JSX.Element {
         void initWebGpu(canvas);
         return () => {
             cancelled = true;
+            cancelAnimationFrame(frame);
+            renderer?.dispose();
         };
     }, []);
 
@@ -76,9 +119,31 @@ export function SimView(): React.JSX.Element {
                 className="sim-canvas"
                 data-testid="sim-canvas"
             />
+            <div className="sim-controls" data-testid="sim-controls">
+                <button
+                    type="button"
+                    className="sim-run-button"
+                    data-testid="sim-run-button"
+                    disabled={connection !== "connected"}
+                    onClick={running ? stop : start}
+                >
+                    {running ? "Pause" : "Run"}
+                </button>
+            </div>
             <div className="sim-status" data-testid="sim-status">
                 {STATUS_LABEL[status]}
             </div>
         </div>
     );
+}
+
+/** Match the canvas backing-store size to its displayed size (DPR-aware). */
+function resizeCanvas(canvas: HTMLCanvasElement): void {
+    const dpr = window.devicePixelRatio || 1;
+    const width = Math.max(1, Math.floor(canvas.clientWidth * dpr));
+    const height = Math.max(1, Math.floor(canvas.clientHeight * dpr));
+    if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+    }
 }

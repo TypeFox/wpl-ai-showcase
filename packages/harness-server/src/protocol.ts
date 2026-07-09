@@ -11,18 +11,37 @@
 /** The coarse, fixed set of request methods the client may call. */
 export type RpcMethod = "startRun" | "stopRun" | "getState" | "subscribe";
 
-/** Stub run status. The real sim/telemetry model lands in later slices. */
+/** Run status: `running` when the tick loop is live, `stopped`/`idle` otherwise. */
 export type HarnessStatus = "idle" | "running" | "stopped";
 
+/** Grid dimensions in cells, carried on every state snapshot. */
+export interface GridDims {
+    readonly width: number;
+    readonly height: number;
+}
+
 /**
- * A snapshot of harness state returned by `getState` and carried on events.
- * This is a stub for the tracer bullet; the real telemetry/sim state is filled
- * in by the walking-skeleton sim and AI harness slices.
+ * A single robot's discrete position at a tick boundary. The renderer
+ * interpolates between successive snapshots for smooth motion (ADR-0007); the
+ * discrete cell coordinates here are the true state.
+ */
+export interface RobotState {
+    readonly id: number;
+    readonly x: number;
+    readonly y: number;
+}
+
+/**
+ * A snapshot of harness state returned by `getState` and carried on events. For
+ * the walking skeleton this carries the quantized grid and robot positions; the
+ * order/battery/telemetry fields land in later slices.
  */
 export interface HarnessState {
     readonly status: HarnessStatus;
     readonly runId?: string;
     readonly tick: number;
+    readonly grid: GridDims;
+    readonly robots: readonly RobotState[];
 }
 
 /** A server→client event payload (the `subscribe` stream). Stubbed for now. */

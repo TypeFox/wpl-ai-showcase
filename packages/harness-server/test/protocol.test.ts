@@ -34,7 +34,15 @@ describe("protocol encode/decode", () => {
     it("round-trips an event notification", () => {
         const notification: RpcNotification = {
             method: "event",
-            params: { kind: "tick", state: { status: "running", tick: 3 } },
+            params: {
+                kind: "tick",
+                state: {
+                    status: "running",
+                    tick: 3,
+                    grid: { width: 256, height: 256 },
+                    robots: [{ id: 0, x: 1, y: 2 }],
+                },
+            },
         };
         const decoded = decode(encode(notification));
         expect(decoded.ok).toBe(true);

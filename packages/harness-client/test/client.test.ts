@@ -130,7 +130,15 @@ describe("createHarnessClient", () => {
 
         const notification: RpcNotification = {
             method: "event",
-            params: { kind: "tick", state: { status: "running", tick: 1 } },
+            params: {
+                kind: "tick",
+                state: {
+                    status: "running",
+                    tick: 1,
+                    grid: { width: 256, height: 256 },
+                    robots: [],
+                },
+            },
         };
         socket.fireMessage(encode(notification));
         expect(events).toEqual(["tick"]);

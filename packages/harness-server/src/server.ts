@@ -2,10 +2,15 @@ import { WebSocketServer, type WebSocket } from "ws";
 import { HarnessSession } from "./session.js";
 import { decode, encode, type RpcNotification } from "./protocol.js";
 
+/** The wall-clock interval between sim ticks, in milliseconds. */
+const TICK_INTERVAL_MS = 250;
+
 /** Options for {@link startHarnessServer}. */
 export interface HarnessServerOptions {
     /** Port to bind; `0` (default) asks the OS for an ephemeral port. */
     readonly port?: number;
+    /** Milliseconds between sim ticks while running (default {@link TICK_INTERVAL_MS}). */
+    readonly tickIntervalMs?: number;
 }
 
 /** A running harness server, with its bound port and a graceful shutdown. */
@@ -33,6 +38,7 @@ export function startHarnessServer(
     options: HarnessServerOptions = {},
 ): Promise<RunningHarnessServer> {
     const requestedPort = options.port ?? 0;
+    const tickIntervalMs = options.tickIntervalMs ?? TICK_INTERVAL_MS;
 
     return new Promise((resolve, reject) => {
         const wss = new WebSocketServer({
@@ -45,6 +51,15 @@ export function startHarnessServer(
         wss.on("connection", (socket: WebSocket) => {
             const session = new HarnessSession();
             let unsubscribe: (() => void) | undefined;
+            let tickTimer: ReturnType<typeof setInterval> | undefined;
+
+            // stop the per-connection tick loop if it is running.
+            const stopTicking = (): void => {
+                if (tickTimer !== undefined) {
+                    clearInterval(tickTimer);
+                    tickTimer = undefined;
+                }
+            };
 
             socket.on("message", (data) => {
                 const decoded = decode(data.toString());
@@ -77,15 +92,26 @@ export function startHarnessServer(
 
                 socket.send(encode(session.dispatch(message)));
 
-                // starting a run emits a first tick on the subscribe stream so the
-                // tracer proves the event path end-to-end. Real per-tick emission from
-                // the sim loop lands in the walking-skeleton slice.
+                // starting a run kicks off the sim tick loop: each fire advances
+                // the discrete model one tick and emits the new state on the
+                // subscribe stream. An immediate tick proves the event path
+                // end-to-end without waiting a full interval.
                 if (message.method === "startRun") {
-                    session.emit({ kind: "tick", state: session.getState() });
+                    stopTicking();
+                    session.tickOnce();
+                    tickTimer = setInterval(() => {
+                        session.tickOnce();
+                    }, tickIntervalMs);
+                }
+
+                // stopping halts the loop; the final frame stays readable.
+                if (message.method === "stopRun") {
+                    stopTicking();
                 }
             });
 
             socket.on("close", () => {
+                stopTicking();
                 if (unsubscribe !== undefined) {
                     unsubscribe();
                     unsubscribe = undefined;

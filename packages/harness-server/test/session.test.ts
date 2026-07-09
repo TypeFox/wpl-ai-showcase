@@ -1,43 +1,50 @@
 import { describe, expect, it, vi } from "vitest";
 import { HarnessSession } from "../src/session.js";
-import { RPC_METHOD_NOT_FOUND, type RpcRequest } from "../src/protocol.js";
+import {
+    RPC_METHOD_NOT_FOUND,
+    type HarnessState,
+    type RpcRequest,
+} from "../src/protocol.js";
 
 describe("HarnessSession.dispatch", () => {
-    it("returns idle state for getState before any run", () => {
+    it("returns idle state with a populated grid/robots for getState", () => {
         const session = new HarnessSession();
         const response = session.dispatch({ id: "1", method: "getState" });
         expect(response.error).toBeUndefined();
-        expect(response.result).toEqual({ status: "idle", tick: 0 });
+        const state = response.result as HarnessState;
+        expect(state.status).toBe("idle");
+        expect(state.tick).toBe(0);
+        expect(state.grid).toEqual({ width: 256, height: 256 });
+        expect(state.robots).toHaveLength(8);
     });
 
     it("transitions idle -> running on startRun with a run id", () => {
         const session = new HarnessSession();
         const response = session.dispatch({ id: "1", method: "startRun" });
-        expect(response.result).toEqual({
-            status: "running",
-            tick: 0,
-            runId: "run-1",
-        });
+        const state = response.result as HarnessState;
+        expect(state.status).toBe("running");
+        expect(state.runId).toBe("run-1");
+        expect(state.tick).toBe(0);
     });
 
     it("transitions running -> stopped on stopRun", () => {
         const session = new HarnessSession();
         session.dispatch({ id: "1", method: "startRun" });
         const response = session.dispatch({ id: "2", method: "stopRun" });
-        expect(response.result).toEqual({
-            status: "stopped",
-            tick: 0,
-            runId: "run-1",
-        });
+        const state = response.result as HarnessState;
+        expect(state.status).toBe("stopped");
+        expect(state.runId).toBe("run-1");
     });
 
     it("acknowledges subscribe with the current state", () => {
         const session = new HarnessSession();
         const response = session.dispatch({ id: "1", method: "subscribe" });
-        expect(response.result).toEqual({
-            subscribed: true,
-            state: { status: "idle", tick: 0 },
-        });
+        const result = response.result as {
+            subscribed: boolean;
+            state: HarnessState;
+        };
+        expect(result.subscribed).toBe(true);
+        expect(result.state.status).toBe("idle");
     });
 
     it("returns method-not-found for an unknown method", () => {
@@ -45,6 +52,42 @@ describe("HarnessSession.dispatch", () => {
         const request = { id: "1", method: "explode" } as unknown as RpcRequest;
         const response = session.dispatch(request);
         expect(response.error?.code).toBe(RPC_METHOD_NOT_FOUND);
+    });
+});
+
+describe("HarnessSession.tickOnce", () => {
+    it("advances the tick and emits a tick event while running", () => {
+        const session = new HarnessSession();
+        const listener = vi.fn();
+        session.addEventListener(listener);
+        session.startRun();
+
+        const state = session.tickOnce();
+        expect(state?.tick).toBe(1);
+        expect(state?.status).toBe("running");
+        expect(listener).toHaveBeenCalledTimes(1);
+        const event = listener.mock.calls[0]?.[0];
+        expect(event.kind).toBe("tick");
+        expect(event.state.tick).toBe(1);
+    });
+
+    it("is a no-op when not running", () => {
+        const session = new HarnessSession();
+        const listener = vi.fn();
+        session.addEventListener(listener);
+
+        expect(session.tickOnce()).toBeUndefined();
+        expect(listener).not.toHaveBeenCalled();
+        expect(session.getState().tick).toBe(0);
+    });
+
+    it("stops advancing after stopRun", () => {
+        const session = new HarnessSession();
+        session.startRun();
+        session.tickOnce();
+        session.stopRun();
+        expect(session.tickOnce()).toBeUndefined();
+        expect(session.getState().tick).toBe(1);
     });
 });
 

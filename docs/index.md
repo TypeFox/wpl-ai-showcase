@@ -27,8 +27,9 @@ packages/
   harness-server/    wpl-harness-server — Node-only sim + AI loop + tools
     src/
       protocol.ts        WS/JSON-RPC message types (the wire contract)
-      server.ts          the WebSocket server (uses 'ws')
-      session.ts         per-run session state
+      server.ts          the WebSocket server (uses 'ws'); drives the tick loop
+      session.ts         per-run session state; owns the GridSim, advances ticks
+      sim.ts             the quantized-grid tick engine (ADR-0007, ADR-0008)
       index.ts / cli.ts  library + CLI entry
     bin/harness.js       sidecar entry point forked by the Electron main process
   harness-client/    wpl-harness-client — shared DOM WebSocket client
@@ -41,6 +42,8 @@ packages/
         main.tsx / web-main.tsx   Electron + web entry points
         App.tsx                   two-pane shell (ADR-0016)
         shell/                    pure, testable UI state (tab machine)
+        sim/                      render pipeline: interpolation + iso projection,
+                                  the WebGPU renderer, the useSimRun hook
         components/               LeftPanel, TabbedSurface, SimView, EditorView…
         harness/                  renderer-side harness wiring
     electron.vite.config.ts       main/preload/renderer builds (Electron)
@@ -64,6 +67,39 @@ over WS/JSON-RPC.
 
 Either way the renderer imports `wpl-harness-client` and talks WS only — it has
 no direct access to server internals.
+
+## The walking-skeleton sim
+
+The first end-to-end sim slice proves the **discrete-model / interpolated-render**
+pipeline (ADR-0007) with a hardcoded trivial behavior — no policy, orders, or
+batteries yet.
+
+**Discrete model (server).** `sim.ts` is the pure, transport-free `GridSim`: a
+quantized ~256×256 grid with 8 robots. Each `step()` advances one tick; robots
+evaluate **sequentially in index order 0→7** and each move **commits before the
+next robot evaluates** (ADR-0008), so occupancy checks always see committed
+positions and there are no move conflicts. Robots move **one cell per tick**
+toward a target, repicking a new target on arrival (a deterministic wander seeded
+per run). Robots are impassable — a blocked robot waits. Given a seed the whole
+run is reproducible.
+
+**Tick loop (server).** `session.ts` owns the `GridSim` and exposes `tickOnce()`;
+`server.ts` drives it from a `setInterval` while a run is active (default 250 ms),
+emitting a `tick` event carrying the new `HarnessState` (grid dims + robot cells)
+on the subscribe stream. `startRun` resets the sim and fires an immediate tick;
+`stopRun` (and socket close) halts the loop. The timer lives in the transport so
+the tick/emit core stays unit-testable without a wall clock.
+
+**Interpolated render (client).** `renderer/src/sim/` holds the render pipeline.
+`simRender.ts` is pure geometry: `interpolateRobots` blends the last two tick
+snapshots (matched by robot id) by a `[0,1]` fraction, and `projectIso` maps grid
+cells to the fixed isometric camera. `webgpuRenderer.ts` draws the grid footprint
+and robots as instanced isometric tiles via a small WGSL pipeline. `useSimRun`
+subscribes to the tick stream, keeps a two-snapshot window, and exposes
+start/stop. `SimView` runs a `requestAnimationFrame` loop that interpolates by
+`(now − tickArrival) / tickDuration` so motion looks continuous over the discrete
+model, and renders a Run/Pause control. WebGPU failures degrade to a status label
+(no throw) so the shell stays alive where WebGPU is unavailable.
 
 ## The shell (this scaffold)
 

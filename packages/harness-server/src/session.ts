@@ -5,37 +5,47 @@ import {
     type RpcRequest,
     type RpcResponse,
 } from "./protocol.js";
+import { GridSim } from "./sim.js";
 
 /** A listener invoked when the session emits an event on the subscribe stream. */
 export type EventListener = (event: HarnessEvent) => void;
 
 /**
- * The pure, transport-free core of the harness. It owns the (stub) run state
- * and turns a parsed {@link RpcRequest} into an {@link RpcResponse} via
- * {@link dispatch}. Keeping this free of any socket dependency is deliberate
- * (CODING_STANDARDS): the request routing is directly unit-testable without a
- * live WebSocket, and the server module is a thin adapter over it.
+ * The pure, transport-free core of the harness. It owns the discrete
+ * {@link GridSim} plus the run state and turns a parsed {@link RpcRequest} into
+ * an {@link RpcResponse} via {@link dispatch}. Advancing the sim is
+ * {@link tickOnce}, which the server drives from a timer — keeping the timer out
+ * of this core (CODING_STANDARDS) so the tick/emit behavior is directly
+ * unit-testable without a live socket or wall clock.
  */
 export class HarnessSession {
     private status: HarnessState["status"] = "idle";
-    private tick = 0;
     private runId: string | undefined;
     private runCounter = 0;
+    private sim = new GridSim();
     private readonly listeners = new Set<EventListener>();
 
-    /** @returns the current state snapshot. */
+    /** @returns the current state snapshot, merging run status over the sim frame. */
     getState(): HarnessState {
+        const frame = this.sim.snapshot();
         const state: HarnessState = {
             status: this.status,
-            tick: this.tick,
+            tick: frame.tick,
+            grid: frame.grid,
+            robots: frame.robots,
             ...(this.runId === undefined ? {} : { runId: this.runId }),
         };
         return state;
     }
 
+    /** @returns true while the tick loop should be advancing the sim. */
+    isRunning(): boolean {
+        return this.status === "running";
+    }
+
     /**
-     * Begin a run. Assigns a fresh run id and moves to the running state. This is
-     * a stub — the real sim/AI loop is wired in later slices.
+     * Begin a run. Assigns a fresh run id, resets the sim to a new deterministic
+     * layout, and moves to the running state. The server starts the tick timer.
      *
      * @returns the state snapshot after starting
      */
@@ -43,18 +53,36 @@ export class HarnessSession {
         this.runCounter += 1;
         this.runId = `run-${this.runCounter}`;
         this.status = "running";
-        this.tick = 0;
+        this.sim = new GridSim({ seed: this.runCounter });
         return this.getState();
     }
 
     /**
-     * Stop the current run, retaining the run id for inspection.
+     * Stop the current run, retaining the run id and final sim frame for
+     * inspection.
      *
      * @returns the state snapshot after stopping
      */
     stopRun(): HarnessState {
         this.status = "stopped";
         return this.getState();
+    }
+
+    /**
+     * Advance the sim by one tick and emit a `tick` event with the new state.
+     * No-op unless a run is in progress, so a stray timer fire after stop does
+     * nothing.
+     *
+     * @returns the state after the tick, or undefined when not running
+     */
+    tickOnce(): HarnessState | undefined {
+        if (this.status !== "running") {
+            return undefined;
+        }
+        this.sim.step();
+        const state = this.getState();
+        this.emit({ kind: "tick", state });
+        return state;
     }
 
     /**
@@ -71,9 +99,8 @@ export class HarnessSession {
     }
 
     /**
-     * Emit an event to every registered listener. Used by the server/transport to
-     * push telemetry or sim-state updates; also drives the tracer's confirmation
-     * that the subscribe stream is live.
+     * Emit an event to every registered listener. Used by the tick loop and by
+     * the transport to push sim-state updates over the subscribe stream.
      *
      * @param event the event to broadcast
      */
