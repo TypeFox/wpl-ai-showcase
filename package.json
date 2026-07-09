@@ -10,6 +10,7 @@
   "scripts": {
     "clean": "npm run clean --workspaces",
     "build": "tsc -b tsconfig.build.json && npm run build --workspaces",
+    "lint": "oxlint",
     "test": "npm run test --workspaces",
     "sandcastle": "npx tsx .sandcastle/main.ts"
   },
@@ -20,18 +21,18 @@
     "react-dom": "^19.2.0"
   },
   "workspaces": [
-        "packages/language",
-        "packages/cli",
-        "packages/extension",
-        "packages/harness-server",
-        "packages/harness-client",
-        "packages/app"
+    "packages/language",
+    "packages/cli",
+    "packages/extension",
+    "packages/harness-server",
+    "packages/harness-client",
+    "packages/app"
   ],
   "devDependencies": {
     "@ai-hero/sandcastle": "^0.12.0",
     "@types/node": "^22.10.0",
+    "oxlint": "^1.72.0",
     "typescript": "~5.9.0",
-    "typescript-eslint": "^8.46.0",
     "vite": "^7.1.0",
     "vitest": "^4.1.9"
   }

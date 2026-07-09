@@ -11,6 +11,7 @@ node_modules/
 
 # build output
 out/
+out-web/
 dist/
 .vite/
 coverage/

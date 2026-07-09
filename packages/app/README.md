@@ -79,8 +79,10 @@ npm run dev:web    # serve the web target (expects a harness on ws://localhost:8
 npm run build      # typecheck + electron-vite build (all three processes)
 npm run build:web  # build the web target
 npm test           # vitest (jsdom)
-npm run lint       # eslint
 ```
+
+Linting is a single repo-wide oxlint pass — run `npm run lint` from the repo root
+(ADR-0018), not per package.
 
 For the web target, start the harness first (see the
 [`wpl-harness-server`](../harness) README), then run `npm run dev:web`.

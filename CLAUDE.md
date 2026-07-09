@@ -99,40 +99,72 @@ A decision not covered by an existing ADR that meets the bar in `docs/adr/index.
 
 ## Build & Test
 
+This is an **npm workspaces monorepo** (`packages/*`). Root scripts fan out to
+the workspaces; per-package scripts do the specific work.
+
 ```bash
-npm install         # install dependencies (Node version pinned in .nvmrc)
-npm run dev         # launch the Electron app in development
-npm run build       # lang:generate + typecheck + electron-vite build (all processes)
-npm test            # vitest (a pretest hook regenerates the DSL parser first)
-npm run lint        # eslint (flat config, typescript-eslint)
-npm run typecheck   # tsc --noEmit across the renderer/lang and node tsconfigs
-npm run lang:generate  # regenerate the Langium parser/AST from the grammar
+npm install          # install all workspace dependencies (Node pinned in .nvmrc)
+npm run build        # tsc -b (project refs) then `build` in every workspace
+npm run lint         # oxlint across the whole repo (single root pass)
+npm test             # run `test` (vitest) in every workspace
+npm run clean        # clean build output across workspaces
+npm run sandcastle   # run the .sandcastle harness
 ```
 
-The generated Langium code under `src/language/generated/` is committed so the
-tests and typecheck run standalone; `lang:generate` regenerates it and runs
-before both `build` and `test`.
+Per-package scripts you will reach for often (run from the package dir or with
+`npm run <script> -w <package>`):
+
+```bash
+# packages/app (the Electron + web React app, wpl-app)
+npm run dev -w wpl-app          # launch the Electron app in development
+npm run dev:web -w wpl-app      # launch the web target via Vite
+npm run typecheck -w wpl-app    # tsc --noEmit
+
+# packages/language (the DSL toolchain, wpl-language)
+npm run langium:generate -w wpl-language   # regenerate parser/AST from wpl.langium
+```
+
+The generated Langium code under `packages/language/src/generated/` is committed
+so tests and typecheck run standalone; `langium:generate` regenerates it.
+
+**Linting is oxlint (ADR-0018).** ESLint, typescript-eslint, and their plugins
+are gone; the repo lints in a single root pass via `npm run lint` (`oxlint`)
+configured by `.oxlintrc.json` at the root. Build output (`out/`, `out-web/`,
+`dist/`) and generated Langium code (`**/generated/**`) are excluded there.
+Formatting (Biome, ADR-0019) is *accepted but not yet wired up* — the code has
+no formatter yet. When you touch tooling, move it toward that ADR.
 
 ## Architecture Overview
 
-An Electron desktop app in a single TypeScript stack (see ADR-0002, ADR-0003):
+A single TypeScript stack split into npm workspaces (see ADR-0003, ADR-0017).
+The harness lives behind a WebSocket/JSON-RPC seam so the same client code
+serves both the Electron and web targets:
 
-- **`src/main/`** — Electron main process: creates the window and loads the
-  renderer (dev server URL in development, bundled HTML in production).
-- **`src/preload/`** — context-isolated bridge exposing a minimal API to the
-  renderer.
-- **`src/renderer/`** — React app. The shell is two-pane (ADR-0016): a left
-  AI/control panel and a right tabbed surface that shows the 3D WebGPU sim
-  **or** the Monaco policy editor, one at a time, with a metrics overlay pinned
-  over the sim only. Pure UI state logic (the tab machine) lives in
+- **`packages/language/`** (`wpl-language`) — the Langium policy DSL (WPL).
+  `src/wpl.langium` is the grammar; `langium generate` emits the parser/AST into
+  `src/generated/`; `wpl-module.ts` assembles the Langium services and
+  `wpl-validator.ts` layers in custom validation. The hand-rolled type checker
+  and closed `Maybe`/`match` design live here (ADR-0005, ADR-0006).
+- **`packages/harness-server/`** (`wpl-harness-server`) — Node-only harness
+  (ADR-0012, ADR-0017). Owns the sim, the scripted AI workflow, and the 7 AI
+  tools; exposes **only** coarse verbs (`startRun`/`stopRun`/`getState`/
+  `subscribe`) over WS/JSON-RPC (`protocol.ts`, `session.ts`, `server.ts`).
+  `bin/harness.js` is the sidecar entry point. No Electron/DOM imports.
+- **`packages/harness-client/`** (`wpl-harness-client`) — the shared DOM client
+  (native `WebSocket`) imported identically by the Electron renderer and the web
+  target. The AI tools never cross the wire.
+- **`packages/app/`** (`wpl-app`) — the React app, built with **electron-vite**
+  (`electron.vite.config.ts`: main/preload/renderer) for Electron and a separate
+  Vite config (`vite.web.config.ts`) for the web target. `src/main/` is the
+  Electron main process (forks the harness as a sidecar), `src/preload/` the
+  context-isolated bridge, `src/renderer/` the React shell. The shell is
+  two-pane (ADR-0016): a left AI/control panel and a right tabbed surface
+  showing the 3D WebGPU sim **or** the Monaco policy editor, with a metrics
+  overlay over the sim. Pure UI state (the tab machine) lives in
   `renderer/src/shell/` so it is unit-testable without a DOM.
-- **`src/language/`** — the Langium policy DSL. `policy.langium` is the grammar
-  (a stub for now); `langium generate` emits the parser/AST into `generated/`;
-  `policy-module.ts` assembles the Langium services. Custom validation and the
-  hand-rolled type checker (ADR-0005, ADR-0006) layer in via `PolicyModule`.
-
-The build is driven by **electron-vite** (`electron.vite.config.ts`), which runs
-three separate builds — main, preload, and the React renderer — with Vite.
+- **`packages/cli/`** (`wpl-cli`) — a command-line entry to the DSL toolchain.
+- **`packages/extension/`** (`vscode-warehouse-policy-language`) — the VS Code
+  extension packaging the WPL language client/server.
 
 ## Conventions & Patterns
 
@@ -141,4 +173,6 @@ three separate builds — main, preload, and the React renderer — with Vite.
   every `if`, `for..of` over `.forEach`.
 - Keep pure logic (state machines, transforms) out of `.tsx` components so it is
   directly testable; components stay thin.
+- The renderer reaches the harness **only** over WS via `wpl-harness-client` —
+  never import server internals or the AI tools into the renderer (ADR-0017).
 - Respect the ADRs in `docs/adr/` before changing anything they cover.

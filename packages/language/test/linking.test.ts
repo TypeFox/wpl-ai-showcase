@@ -18,7 +18,9 @@ beforeAll(async () => {
 });
 
 afterEach(async () => {
-    document && clearDocuments(services.shared, [ document ]);
+    if (document) {
+        clearDocuments(services.shared, [ document ]);
+    }
 });
 
 describe('Linking tests', () => {

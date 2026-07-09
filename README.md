@@ -7,9 +7,11 @@ edit gated by a real language server, and the results visible in a 3D
 simulation.
 
 > **Status:** foundation laid. The end-to-end app scaffold is in place
-> (Electron + React + Vite + TypeScript + Monaco + WebGPU + Langium); the sim,
-> DSL, and AI loop are being filled in slice by slice against the design of
-> record (see [`IMPL-PART-2-RESOLVED.md`](./IMPL-PART-2-RESOLVED.md)).
+> (Electron + React + Vite + TypeScript + Monaco + WebGPU + Langium), now split
+> into an npm workspaces monorepo with the harness behind a WebSocket/JSON-RPC
+> seam so the same client serves both the Electron and web targets (ADR-0017).
+> The sim, DSL, and AI loop are being filled in slice by slice against the
+> design of record (see [`IMPL-PART-2-RESOLVED.md`](./IMPL-PART-2-RESOLVED.md)).
 
 ## The Idea
 
@@ -99,43 +101,52 @@ reliability is model-independent.
 
 ## Tech Stack
 
-- **Electron** desktop app (so the AI runs without burning browser tokens)
-- **React** + **TypeScript**
+- **Electron** desktop app (so the AI runs without burning browser tokens),
+  plus a **web** target sharing the same renderer and harness client
+- **React** + **TypeScript**, organized as an npm workspaces monorepo
 - **Monaco** editor with **Langium** language server
 - **WebGPU** 3D renderer, fixed isometric/overhead camera
+- **Node-only harness** (sim + AI loop) behind a **WebSocket/JSON-RPC** seam
+  (ADR-0017), forked as a sidecar by the Electron main process
 
 ## Getting Started
 
 Requires Node.js (see [`.nvmrc`](./.nvmrc)).
 
 ```bash
-npm install        # install dependencies
-npm run dev        # launch the Electron app (two-pane shell)
-npm run build      # generate the DSL parser, typecheck, and bundle all processes
-npm test           # run the vitest suite
-npm run lint       # run eslint
+npm install               # install all workspace dependencies
+npm run build             # tsc -b, then build every workspace
+npm run lint              # oxlint across the whole repo
+npm test                  # run the vitest suites across workspaces
+npm run dev -w wpl-app    # launch the Electron app (two-pane shell)
+npm run dev:web -w wpl-app  # launch the web target via Vite
 ```
 
-`npm run dev` opens the two-pane shell: the left AI/control panel and the right
-tabbed surface toggling between the 3D simulation (a WebGPU canvas) and the
-Monaco policy editor. The sim, DSL semantics, and AI loop are placeholders at
-this stage — the scaffold establishes the seams every later slice plugs into.
+`npm run dev -w wpl-app` opens the two-pane shell: the left AI/control panel and
+the right tabbed surface toggling between the 3D simulation (a WebGPU canvas)
+and the Monaco policy editor. The sim, DSL semantics, and AI loop are
+placeholders at this stage — the scaffold establishes the seams every later
+slice plugs into.
+
+Linting is oxlint (ADR-0018), run in a single root pass with `npm run lint`.
+Formatting (Biome, ADR-0019) is decided and landing next.
 
 ## Project Layout
 
-| Path                       | What it is                                                   |
-| -------------------------- | ------------------------------------------------------------ |
-| `src/main/`                | Electron main process (window creation, app lifecycle)       |
-| `src/preload/`             | Preload bridge exposing a minimal API to the renderer        |
-| `src/renderer/`            | React renderer — the two-pane shell, components, shell logic |
-| `src/language/`            | Langium policy DSL — grammar, services, generated parser     |
-| `electron.vite.config.ts`  | electron-vite config wiring the main/preload/renderer builds |
-| `langium-config.json`      | Langium generator config (grammar → parser/AST)              |
-| `test/`                    | vitest suite (shell, tab logic, DSL toolchain)               |
-| `docs/`                    | Technical docs; `docs/adr/` holds the decision records       |
-| `IMPL-PART-2-RESOLVED.md`  | **Design of record** — the resolved Slot 2 design            |
-| `IMPL-PART-2.md`           | Original rough dictation (superseded, kept for ref)          |
-| `CLAUDE.md`                | Instructions for AI coding agents on this project            |
+An npm workspaces monorepo — each package is a focused piece of the stack.
+
+| Path                          | What it is                                                        |
+| ----------------------------- | ---------------------------------------------------------------- |
+| `packages/language/`          | `wpl-language` — the Langium policy DSL (grammar, services, generated parser) |
+| `packages/harness-server/`    | `wpl-harness-server` — Node-only sim + AI loop + tools; WS/JSON-RPC server + sidecar bin |
+| `packages/harness-client/`    | `wpl-harness-client` — shared DOM WebSocket client for both targets |
+| `packages/app/`               | `wpl-app` — the React app (Electron main/preload/renderer + web target) |
+| `packages/cli/`               | `wpl-cli` — command-line entry to the DSL toolchain              |
+| `packages/extension/`         | `vscode-warehouse-policy-language` — the VS Code extension       |
+| `docs/`                       | Technical docs; `docs/adr/` holds the decision records           |
+| `IMPL-PART-2-RESOLVED.md`     | **Design of record** — the resolved Slot 2 design                |
+| `IMPL-PART-2.md`              | Original rough dictation (superseded, kept for ref)              |
+| `CLAUDE.md`                   | Instructions for AI coding agents on this project                |
 
 ## Development
 
@@ -146,6 +157,7 @@ conventions.
 
 ## Application Design Records
 
-Decisions that constrain application design are deliberately recorded in **docs/adr** for all records.
-Please refer to these when modifying an existing constraint, or proposing a new one.
-When possible, point an agent to 
+Decisions that constrain application design are deliberately recorded in
+**[docs/adr/](./docs/adr/index.md)**. Please refer to these when modifying an
+existing constraint, or proposing a new one. When possible, point an agent to
+the relevant ADR before it changes anything that ADR covers.
