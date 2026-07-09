@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { useSimRun } from "../sim/useSimRun";
-import { interpolateRobots } from "../sim/simRender";
+import type { SimRun } from "../sim/useSimRun";
+import { interpolateRobots, type RobotView } from "../sim/simRender";
 import { WebGpuSimRenderer } from "../sim/webgpuRenderer";
 
 // the 3D simulation view: a WebGPU isometric render of the quantized grid and
@@ -26,16 +26,10 @@ const TICK_DURATION_MS = 250;
  * harness seam, and renders interpolated robot motion under a fixed isometric
  * camera. Reports GPU status without throwing when WebGPU is missing.
  */
-export function SimView(): React.JSX.Element {
+export function SimView({ simRun }: { simRun: SimRun }): React.JSX.Element {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const [status, setStatus] = useState<GpuStatus>("initializing");
-    const {
-        connection,
-        running,
-        window: tickWindow,
-        start,
-        stop,
-    } = useSimRun();
+    const { connection, running, window: tickWindow, start, stop } = simRun;
 
     // keep the latest tick window in a ref so the animation loop reads it
     // without re-subscribing the rAF callback on every tick.
@@ -88,32 +82,35 @@ export function SimView(): React.JSX.Element {
                         const t =
                             (performance.now() - win.at) / TICK_DURATION_MS;
                         const state = win.current;
-                        const robots = interpolateRobots(
+                        const positions = interpolateRobots(
                             win.prev.robots,
                             state.robots,
                             t,
                         );
-                        // carrying robots -> their carried item color, keyed by
-                        // id; presence in the map means "carrying" (Sim 2a).
-                        const carryingById = new Map<
-                            number,
-                            string | undefined
-                        >();
-                        for (const robot of state.robots) {
-                            if (robot.activity === "toDropoff") {
-                                carryingById.set(robot.id, robot.carrying);
-                            }
-                        }
-                        renderer.draw(
-                            robots,
-                            state.grid,
-                            {
-                                inputSlot: state.inputSlot,
-                                dropoff: state.dropoff,
-                                storage: state.storage,
+                        // merge interpolated positions with each robot's discrete
+                        // activity/battery/carrying (matched by id) into the view
+                        // the renderer draws: body, carried marker, battery bar.
+                        const byId = new Map(positions.map((r) => [r.id, r]));
+                        const robots: RobotView[] = state.robots.map(
+                            (robot) => {
+                                const pos = byId.get(robot.id);
+                                return {
+                                    id: robot.id,
+                                    x: pos?.x ?? robot.x,
+                                    y: pos?.y ?? robot.y,
+                                    activity: robot.activity,
+                                    battery: robot.battery,
+                                    carrying: robot.carrying,
+                                };
                             },
-                            carryingById,
                         );
+                        renderer.draw(robots, state.grid, {
+                            inputSlot: state.inputSlot,
+                            dropoff: state.dropoff,
+                            storage: state.storage,
+                            chargers: state.chargers,
+                            inbound: state.inbound,
+                        });
                     }
                     frame = requestAnimationFrame(loop);
                 };

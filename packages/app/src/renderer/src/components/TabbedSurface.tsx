@@ -4,6 +4,7 @@ import {
     tabLabel,
     type RightTab,
 } from "../shell/tabState";
+import { useSimRun } from "../sim/useSimRun";
 import { SimView } from "./SimView";
 import { EditorView } from "./EditorView";
 import { MetricsOverlay } from "./MetricsOverlay";
@@ -24,6 +25,10 @@ export function TabbedSurface({
     activeTab,
     onSelectTab,
 }: TabbedSurfaceProps): React.JSX.Element {
+    // the sim run is owned here so both the 3D view and the metrics overlay read
+    // the same live tick stream (the overlay stays a sibling so it is hidden in
+    // the editor view — ADR-0016).
+    const simRun = useSimRun();
     return (
         <div className="tabbed-surface" data-testid="tabbed-surface">
             <div className="tab-bar" role="tablist">
@@ -41,8 +46,14 @@ export function TabbedSurface({
                 ))}
             </div>
             <div className="tab-content">
-                {activeTab === "sim" ? <SimView /> : <EditorView />}
-                {isOverlayVisible(activeTab) ? <MetricsOverlay /> : null}
+                {activeTab === "sim" ? (
+                    <SimView simRun={simRun} />
+                ) : (
+                    <EditorView />
+                )}
+                {isOverlayVisible(activeTab) ? (
+                    <MetricsOverlay state={simRun.window?.current} />
+                ) : null}
             </div>
         </div>
     );

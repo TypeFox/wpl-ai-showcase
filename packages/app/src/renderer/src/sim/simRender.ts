@@ -54,6 +54,25 @@ export const ITEM_RGBA: Readonly<Record<string, Rgba>> = {
 /** A neutral grey used for unknown item colors and unstocked markers. */
 const FALLBACK_ITEM_RGBA: Rgba = [0.7, 0.7, 0.7, 1];
 
+/** A palette giving each robot a stable, distinct body color (by id). */
+export const ROBOT_RGBA: readonly Rgba[] = [
+    [0.9, 0.3, 0.3, 1],
+    [0.3, 0.7, 0.9, 1],
+    [0.4, 0.85, 0.4, 1],
+    [0.95, 0.8, 0.3, 1],
+    [0.75, 0.45, 0.9, 1],
+    [0.95, 0.55, 0.25, 1],
+    [0.35, 0.85, 0.75, 1],
+    [0.9, 0.5, 0.7, 1],
+];
+
+/** Dark, desaturated grey for a dead (battery-exhausted) robot: reads as inert. */
+const DEAD_ROBOT_RGBA: Rgba = [0.32, 0.33, 0.36, 1];
+/** Track color behind a robot's battery bar (dim, so the fill stands out). */
+const BATTERY_TRACK_RGBA: Rgba = [0.12, 0.13, 0.16, 1];
+/** Floor-marking color for a charger cell (electric teal, distinct from I/O). */
+const CHARGER_RGBA: Rgba = [0.2, 0.75, 0.7, 1];
+
 /**
  * Resolve an item color name to rgba, falling back to a neutral grey for any
  * name outside the closed palette.
@@ -141,6 +160,29 @@ export interface Topology {
     readonly inputSlot: GridCell;
     readonly dropoff: readonly GridCell[];
     readonly storage: readonly { readonly x: number; readonly y: number }[];
+    /** Charger cells (Sim 2b): flat floor markings robots occupy to recharge. */
+    readonly chargers: readonly GridCell[];
+    /** Inbound items queued at the input slot, in arrival order (Sim 2b). */
+    readonly inbound: readonly { readonly color: string }[];
+}
+
+/**
+ * Map a battery level in [0, 100] to a bar-fill color: green when healthy,
+ * amber approaching the low-battery threshold, red when critically low. The
+ * gradient makes a fleet-wide charge crunch legible at a glance.
+ *
+ * @param battery charge level in [0, 100]
+ * @returns the rgba fill for that robot's battery bar
+ */
+export function batteryFillRgba(battery: number): Rgba {
+    const level = clamp01(battery / 100);
+    if (level > 0.6) {
+        return [0.35, 0.85, 0.4, 1];
+    }
+    if (level > 0.3) {
+        return [0.95, 0.78, 0.3, 1];
+    }
+    return [0.92, 0.35, 0.3, 1];
 }
 
 /**
@@ -180,6 +222,38 @@ export function buildTopologyTiles(
         });
     }
 
+    // charger cells: flat floor diamonds, drawn a touch smaller than the cell so
+    // a robot sitting on one (drawn later, on top) still reads over the marking.
+    for (const charger of topology.chargers) {
+        const p = projectIso(charger.x, charger.y, tile);
+        tiles.push({
+            cx: p.sx,
+            cy: p.sy,
+            hx: tile * 0.85,
+            hy: (tile / 2) * 0.85,
+            color: CHARGER_RGBA,
+        });
+    }
+
+    // inbound queue: a vertical stack of small item-colored markers rising above
+    // the input slot, oldest at the bottom, so a growing put-away backlog is
+    // visible right where items arrive.
+    const inputPoint = projectIso(
+        topology.inputSlot.x,
+        topology.inputSlot.y,
+        tile,
+    );
+    for (let i = 0; i < topology.inbound.length; i++) {
+        const item = topology.inbound[i];
+        tiles.push({
+            cx: inputPoint.sx,
+            cy: inputPoint.sy - tile * (0.5 + i * 0.4),
+            hx: tile * 0.28,
+            hy: tile * 0.16,
+            color: itemColorRgba(item?.color),
+        });
+    }
+
     // storage containers: raised blocks, drawn a touch smaller and lifted up
     // the screen so they read as solid obstacles above the floor.
     for (const container of topology.storage) {
@@ -193,5 +267,92 @@ export function buildTopologyTiles(
         });
     }
 
+    return tiles;
+}
+
+/** The per-robot view a frame carries into {@link buildRobotTiles}. */
+export interface RobotView extends RobotFrame {
+    readonly activity: string;
+    readonly battery: number;
+    /** The color of the carried item, if any. */
+    readonly carrying?: string;
+}
+
+/** Robot activities that mean the robot is carrying an item toward a destination. */
+const CARRYING_ACTIVITIES: ReadonlySet<string> = new Set([
+    "toDropoff",
+    "toStore",
+]);
+
+/**
+ * Build the scene tiles for the robots, on top of the floor: each robot is a
+ * diamond in its stable palette color (dark grey when dead), a carried-item
+ * marker for both the fulfillment (`toDropoff`) and put-away (`toStore`) flows,
+ * and a battery bar hovering above whose fill length + color track its charge.
+ * Pure so the geometry is unit-testable without a WebGPU device.
+ *
+ * @param robots the interpolated robot frames with activity + battery
+ * @param tile the half-width of a tile in screen units
+ * @returns scene tiles: body, optional carried marker, and battery bar per robot
+ */
+export function buildRobotTiles(
+    robots: readonly RobotView[],
+    tile: number,
+): SceneTile[] {
+    const tiles: SceneTile[] = [];
+    for (const robot of robots) {
+        const p = projectIso(robot.x, robot.y, tile);
+        const dead = robot.activity === "dead";
+        const body = dead
+            ? DEAD_ROBOT_RGBA
+            : (ROBOT_RGBA[robot.id % ROBOT_RGBA.length] ?? FALLBACK_ITEM_RGBA);
+        tiles.push({
+            cx: p.sx,
+            cy: p.sy,
+            hx: tile * 0.9,
+            hy: tile * 0.55,
+            color: body,
+        });
+
+        // carried-item marker: a small dot on the robot for either flow. A white
+        // dot still signals "carrying" when the item color is unknown.
+        if (CARRYING_ACTIVITIES.has(robot.activity)) {
+            tiles.push({
+                cx: p.sx,
+                cy: p.sy - tile * 0.15,
+                hx: tile * 0.3,
+                hy: tile * 0.18,
+                color:
+                    robot.carrying === undefined
+                        ? [1, 1, 1, 1]
+                        : itemColorRgba(robot.carrying),
+            });
+        }
+
+        // battery bar: a dim full-width track with a fill proportional to charge,
+        // floating just above the robot. Dead robots (battery 0) show an empty
+        // track — the depleted state made obvious.
+        const barHalfW = tile * 0.5;
+        const barHalfH = tile * 0.08;
+        const barCy = p.sy - tile * 0.7;
+        tiles.push({
+            cx: p.sx,
+            cy: barCy,
+            hx: barHalfW,
+            hy: barHalfH,
+            color: BATTERY_TRACK_RGBA,
+        });
+        const fill = clamp01(robot.battery / 100);
+        if (fill > 0) {
+            const fillHalfW = barHalfW * fill;
+            tiles.push({
+                cx: p.sx - (barHalfW - fillHalfW),
+                cy: barCy,
+                hx: fillHalfW,
+                hy: barHalfH,
+                color: batteryFillRgba(robot.battery),
+            });
+        }
+    }
     return tiles;
 }

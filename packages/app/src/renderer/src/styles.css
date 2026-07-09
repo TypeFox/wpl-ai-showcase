@@ -179,3 +179,8 @@ body {
 .metric-group-title {
     color: var(--muted);
 }
+
+.metric-group-value {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}

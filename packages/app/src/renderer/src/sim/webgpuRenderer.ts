@@ -5,11 +5,10 @@
 // pipeline. It touches WebGPU only; the projection math lives in simRender.ts.
 
 import {
+    buildRobotTiles,
     buildTopologyTiles,
-    itemColorRgba,
     projectIso,
-    type RobotFrame,
-    type SceneTile,
+    type RobotView,
     type Topology,
 } from "./simRender";
 import type { GridDims } from "wpl-harness-server/protocol";
@@ -64,18 +63,6 @@ fn fs(in : VsOut) -> @location(0) vec4<f32> {
 
 /** Bytes per instance: center(2) + halfSize(2) + color(4) = 8 floats. */
 const FLOATS_PER_INSTANCE = 8;
-
-/** A palette giving each robot a stable, distinct color. */
-const ROBOT_COLORS: readonly [number, number, number][] = [
-    [0.9, 0.3, 0.3],
-    [0.3, 0.7, 0.9],
-    [0.4, 0.85, 0.4],
-    [0.95, 0.8, 0.3],
-    [0.75, 0.45, 0.9],
-    [0.95, 0.55, 0.25],
-    [0.35, 0.85, 0.75],
-    [0.9, 0.5, 0.7],
-];
 
 /**
  * A WebGPU renderer for the isometric sim scene. Construct with an acquired
@@ -173,16 +160,14 @@ export class WebGpuSimRenderer {
      * as a smaller diamond tile. The scene is centered in the canvas by a
      * uniform offset so the fixed camera keeps the whole warehouse in view.
      *
-     * @param robots interpolated robot positions for this frame
+     * @param robots interpolated robot views (position, activity, battery)
      * @param grid the grid dimensions
-     * @param topology the fixed input/dropoff/storage layout to visualize
-     * @param carryingById item color carried per robot id (tints carrying robots)
+     * @param topology the fixed I/O + chargers + inbound layout to visualize
      */
     draw(
-        robots: readonly RobotFrame[],
+        robots: readonly RobotView[],
         grid: GridDims,
         topology: Topology,
-        carryingById: ReadonlyMap<number, string | undefined>,
     ): void {
         const canvas = this.context.canvas as HTMLCanvasElement;
         const width = canvas.width;
@@ -194,13 +179,7 @@ export class WebGpuSimRenderer {
         // center: grid center cell projected to screen, then shifted to canvas mid.
         const center = projectIso(grid.width / 2, grid.height / 2, tile);
 
-        const instances = this.buildInstances(
-            robots,
-            grid,
-            tile,
-            topology,
-            carryingById,
-        );
+        const instances = this.buildInstances(robots, grid, tile, topology);
         this.uploadInstances(instances.data);
 
         this.device.queue.writeBuffer(
@@ -242,14 +221,13 @@ export class WebGpuSimRenderer {
      * robot on top.
      */
     private buildInstances(
-        robots: readonly RobotFrame[],
+        robots: readonly RobotView[],
         grid: GridDims,
         tile: number,
         topology: Topology,
-        carryingById: ReadonlyMap<number, string | undefined>,
     ): { data: Float32Array<ArrayBuffer>; count: number } {
         const topologyTiles = buildTopologyTiles(topology, tile);
-        const robotTiles = this.buildRobotTiles(robots, tile, carryingById);
+        const robotTiles = buildRobotTiles(robots, tile);
         const count = 1 + topologyTiles.length + robotTiles.length;
         const data = new Float32Array(count * FLOATS_PER_INSTANCE);
 
@@ -273,48 +251,6 @@ export class WebGpuSimRenderer {
             next += 1;
         }
         return { data, count };
-    }
-
-    /**
-     * Build the robot tiles: each robot keeps its stable palette color so its
-     * identity stays legible, and a carrying robot gets a small marker dot on
-     * top tinted by the carried item's color (white when the item is unknown).
-     */
-    private buildRobotTiles(
-        robots: readonly RobotFrame[],
-        tile: number,
-        carryingById: ReadonlyMap<number, string | undefined>,
-    ): SceneTile[] {
-        const tiles: SceneTile[] = [];
-        for (const robot of robots) {
-            const p = projectIso(robot.x, robot.y, tile);
-            const c = ROBOT_COLORS[robot.id % ROBOT_COLORS.length] ?? [1, 1, 1];
-            tiles.push({
-                cx: p.sx,
-                cy: p.sy,
-                hx: tile * 0.9,
-                hy: tile * 0.55,
-                color: [c[0], c[1], c[2], 1],
-            });
-
-            // carried-item marker: a small dot centered on the robot. When the
-            // robot is carrying but the item color is unknown, a white dot still
-            // signals "carrying"; when not carrying, no dot is drawn.
-            if (carryingById.has(robot.id)) {
-                const carrying = carryingById.get(robot.id);
-                tiles.push({
-                    cx: p.sx,
-                    cy: p.sy - tile * 0.15,
-                    hx: tile * 0.3,
-                    hy: tile * 0.18,
-                    color:
-                        carrying === undefined
-                            ? [1, 1, 1, 1]
-                            : itemColorRgba(carrying),
-                });
-            }
-        }
-        return tiles;
     }
 
     /** Write one instance's center/halfSize/color into the packed array. */
