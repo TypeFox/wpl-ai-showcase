@@ -38,13 +38,13 @@
 export const ROBOT_COUNT = 8;
 
 /**
- * Default grid edge length. The demo runs a 64x64 quantized grid (ADR-0007) —
+ * Default grid edge length. The demo runs an NxN quantized grid (ADR-0007) —
  * coarser than the earlier 256x256 and plenty for the demo. All layout math
  * (I/O zones, storage band, dropoff span) is derived from the grid dimensions,
  * so this is the single knob to change the granularity; the renderer follows
  * automatically from the snapshot's grid dims.
  */
-export const DEFAULT_GRID_SIZE = 64;
+export const DEFAULT_GRID_SIZE = 32;
 
 /**
  * Default path-cache freshness knob (ADR-0009). A robot's cached path is
@@ -83,7 +83,7 @@ export const LOW_BATTERY_FRACTION = 0.3;
 export const CHARGED_ENOUGH_FRACTION = 0.8;
 
 /** Default finite capacity of each storage container (put-away is bounded). */
-export const DEFAULT_STORAGE_CAPACITY = 6;
+export const DEFAULT_STORAGE_CAPACITY = 1;
 
 /**
  * Default TTL (in ticks) for newly created orders. Delivered before TTL =
