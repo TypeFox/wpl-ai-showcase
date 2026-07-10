@@ -156,6 +156,87 @@ body {
     border-color: var(--muted);
 }
 
+/* presenter-only scenario dials + reseed (ADR-0011), bottom-left over the sim. */
+.presenter-controls {
+    position: absolute;
+    left: 12px;
+    bottom: 36px;
+    display: grid;
+    gap: 8px;
+    max-width: 260px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: rgba(20, 22, 26, 0.85);
+    backdrop-filter: blur(6px);
+    font-size: 12px;
+    color: var(--text, #e6e6e6);
+}
+
+.presenter-seed {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.presenter-seed-label {
+    color: var(--muted);
+}
+
+.presenter-seed-value {
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+}
+
+.reseed-button,
+.apply-scenario-button {
+    margin-left: auto;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text, #e6e6e6);
+    background: rgba(40, 44, 52, 0.9);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+.apply-scenario-button {
+    margin-left: 0;
+}
+
+.reseed-button:disabled,
+.apply-scenario-button:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+.presenter-dials {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+}
+
+.presenter-dial {
+    display: grid;
+    gap: 2px;
+}
+
+.presenter-dial-label {
+    color: var(--muted);
+    font-size: 11px;
+}
+
+.presenter-dial input {
+    width: 100%;
+    padding: 3px 6px;
+    font-size: 12px;
+    color: var(--text, #e6e6e6);
+    background: rgba(10, 12, 16, 0.9);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+}
+
 .metrics-overlay {
     position: absolute;
     top: 12px;

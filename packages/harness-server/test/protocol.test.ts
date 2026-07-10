@@ -38,6 +38,19 @@ describe("protocol encode/decode", () => {
                 kind: "tick",
                 state: {
                     status: "running",
+                    seed: 1,
+                    scenario: {
+                        robotCount: 8,
+                        chargerCount: 3,
+                        batteryDrainPerTick: 0.2,
+                        chargePerTick: 5,
+                        storageCapacity: 1,
+                        orderTtlTicks: 200,
+                        orderCount: 12,
+                        storageContainerCount: 24,
+                        carryCapacity: 1,
+                        recomputePathAfterTicks: 8,
+                    },
                     tick: 3,
                     grid: { width: 256, height: 256 },
                     robots: [

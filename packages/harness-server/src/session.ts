@@ -4,6 +4,7 @@ import {
     type HarnessState,
     type RpcRequest,
     type RpcResponse,
+    type ScenarioConfig,
 } from "./protocol.js";
 import { GridSim } from "./sim.js";
 
@@ -22,7 +23,16 @@ export class HarnessSession {
     private status: HarnessState["status"] = "idle";
     private runId: string | undefined;
     private runCounter = 0;
-    private sim = new GridSim();
+    /**
+     * The pinned seed driving the workload (ADR-0011). Every restart from idle
+     * replays the identical stream from this seed; only {@link reseed} changes
+     * it. Starting a value that differs from the sim's default surfaces the
+     * pinned-seed contract explicitly rather than leaking the sim's own default.
+     */
+    private seed = 1;
+    /** The presenter-tunable scenario dials, applied on the next start from idle. */
+    private scenario: ScenarioConfig = {};
+    private sim = new GridSim({ seed: this.seed });
     private readonly listeners = new Set<EventListener>();
 
     /** @returns the current state snapshot, merging run status over the sim frame. */
@@ -30,6 +40,8 @@ export class HarnessSession {
         const frame = this.sim.snapshot();
         const state: HarnessState = {
             status: this.status,
+            seed: this.seed,
+            scenario: this.sim.scenarioConfig(),
             tick: frame.tick,
             grid: frame.grid,
             robots: frame.robots,
@@ -55,22 +67,84 @@ export class HarnessSession {
     }
 
     /**
-     * Begin a run. Assigns a fresh run id, resets the sim to a new deterministic
-     * layout, and moves to the running state. The server starts the tick timer.
+     * Begin or resume a run, then move to the running state (the server starts
+     * the tick timer). Resuming a paused run (status `stopped`) keeps the current
+     * sim and run id so it continues from where it left off; starting from `idle`
+     * assigns a fresh run id and resets the sim to a new deterministic layout.
      *
      * @returns the state snapshot after starting
      */
     startRun(): HarnessState {
-        this.runCounter += 1;
-        this.runId = `run-${this.runCounter}`;
+        // resume a paused run without disturbing its sim; only mint a fresh
+        // run + sim when starting from idle. The fresh sim uses the PINNED seed
+        // (ADR-0011) so a restart replays the identical workload — starting a
+        // run never changes the seed; only reseed does.
+        if (this.status !== "stopped") {
+            this.runCounter += 1;
+            this.runId = `run-${this.runCounter}`;
+            this.sim = new GridSim({ seed: this.seed, ...this.scenario });
+        }
         this.status = "running";
-        this.sim = new GridSim({ seed: this.runCounter });
         return this.getState();
     }
 
     /**
-     * Stop the current run, retaining the run id and final sim frame for
-     * inspection.
+     * Return the session to idle, discarding the current sim frame so the next
+     * {@link startRun} mints a fresh sim on the pinned seed. This is the
+     * presenter's "restart for a controlled before/after" path — distinct from
+     * {@link stopRun}, which pauses so a start resumes. Rebuilding the sim here
+     * (rather than lazily) keeps {@link getState} reporting the reset frame
+     * immediately.
+     *
+     * @returns the state snapshot after resetting
+     */
+    resetToIdle(): HarnessState {
+        this.status = "idle";
+        this.runId = undefined;
+        this.sim = new GridSim({ seed: this.seed, ...this.scenario });
+        return this.getState();
+    }
+
+    /**
+     * Update the scenario dials (IMPL-PART-2-RESOLVED.md §2). Changes are merged
+     * over the current dials and take effect on the next start from idle, so an
+     * in-progress run is not disturbed mid-flight. A presenter-only control.
+     *
+     * @param config the dials to change (unspecified dials keep their value)
+     * @returns the state snapshot after updating
+     */
+    setScenario(config: ScenarioConfig): HarnessState {
+        this.scenario = { ...this.scenario, ...config };
+        // rebuild the idle sim so getState reflects the new dials before a start.
+        if (this.status === "idle") {
+            this.sim = new GridSim({ seed: this.seed, ...this.scenario });
+        }
+        return this.getState();
+    }
+
+    /**
+     * Re-roll the pinned seed, generating fresh conditions on demand (ADR-0011).
+     * This is the presenter's "reseed" control and is deliberately a SEPARATE
+     * verb from startRun/stopRun: the AI tool surface wires only the coarse
+     * run-control verbs, so the AI can never move the goalposts by changing its
+     * own workload. The new seed is a monotonic counter, so reseeding is itself
+     * reproducible for scripted demos.
+     *
+     * @returns the state snapshot after reseeding
+     */
+    reseed(): HarnessState {
+        this.seed += 1;
+        // rebuild the idle sim so the new workload is visible immediately; a
+        // running/paused sim keeps its frame until the next restart.
+        if (this.status === "idle") {
+            this.sim = new GridSim({ seed: this.seed, ...this.scenario });
+        }
+        return this.getState();
+    }
+
+    /**
+     * Pause the current run, retaining the run id and current sim frame so a
+     * subsequent {@link startRun} resumes from the same state.
      *
      * @returns the state snapshot after stopping
      */
@@ -137,6 +211,15 @@ export class HarnessSession {
                 return { id: request.id, result: this.startRun() };
             case "stopRun":
                 return { id: request.id, result: this.stopRun() };
+            case "setScenario":
+                return {
+                    id: request.id,
+                    result: this.setScenario(
+                        (request.params as ScenarioConfig | undefined) ?? {},
+                    ),
+                };
+            case "reseed":
+                return { id: request.id, result: this.reseed() };
             case "subscribe":
                 // acknowledge; the transport attaches the listener and streams events.
                 return {

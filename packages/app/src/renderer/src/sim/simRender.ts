@@ -159,7 +159,12 @@ const STORAGE_RGBA: Rgba = [0.34, 0.36, 0.44, 1];
 export interface Topology {
     readonly inputSlot: GridCell;
     readonly dropoff: readonly GridCell[];
-    readonly storage: readonly { readonly x: number; readonly y: number }[];
+    readonly storage: readonly {
+        readonly x: number;
+        readonly y: number;
+        /** The colors of the items currently stored here (Sim 2b). */
+        readonly items?: readonly string[];
+    }[];
     /** Charger cells (Sim 2b): flat floor markings robots occupy to recharge. */
     readonly chargers: readonly GridCell[];
     /** Inbound items queued at the input slot, in arrival order (Sim 2b). */
@@ -255,16 +260,29 @@ export function buildTopologyTiles(
     }
 
     // storage containers: raised blocks, drawn a touch smaller and lifted up
-    // the screen so they read as solid obstacles above the floor.
+    // the screen so they read as solid obstacles above the floor. When a
+    // container holds stock, an item-colored marker sits on top of the block so
+    // stored inventory is visible at a glance (one item per container for now).
     for (const container of topology.storage) {
         const p = projectIso(container.x, container.y, tile);
+        const blockCy = p.sy - tile * 0.35;
         tiles.push({
             cx: p.sx,
-            cy: p.sy - tile * 0.35,
+            cy: blockCy,
             hx: tile * 0.8,
             hy: tile * 0.75,
             color: STORAGE_RGBA,
         });
+        const stored = container.items ?? [];
+        for (let i = 0; i < stored.length; i++) {
+            tiles.push({
+                cx: p.sx,
+                cy: blockCy - tile * (0.55 + i * 0.4),
+                hx: tile * 0.4,
+                hy: tile * 0.24,
+                color: itemColorRgba(stored[i]),
+            });
+        }
     }
 
     return tiles;

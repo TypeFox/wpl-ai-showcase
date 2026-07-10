@@ -8,8 +8,64 @@
 // subscribe/event stream. It is NOT a remoting of the seven ADR-0012 AI tools;
 // those stay server-internal inside the harness loop.
 
-/** The coarse, fixed set of request methods the client may call. */
-export type RpcMethod = "startRun" | "stopRun" | "getState" | "subscribe";
+/**
+ * The coarse, fixed set of request methods the client may call. `setScenario`
+ * and `reseed` are presenter-only control verbs (ADR-0011): the human tunes the
+ * scenario and re-rolls the workload; they are NOT part of the AI tool surface.
+ */
+export type RpcMethod =
+    | "startRun"
+    | "stopRun"
+    | "getState"
+    | "subscribe"
+    | "setScenario"
+    | "reseed";
+
+/**
+ * The presenter-tunable scenario dials (IMPL-PART-2-RESOLVED.md §2). Every field
+ * is optional on the wire so a caller can adjust a subset; the session fills the
+ * rest from defaults. Changes take effect on the next restart from idle.
+ */
+export interface ScenarioConfig {
+    /** Number of robots on the grid. */
+    readonly robotCount?: number;
+    /** Number of chargers (deliberately scarce: fewer than the robots). */
+    readonly chargerCount?: number;
+    /** Battery units drained per active tick. */
+    readonly batteryDrainPerTick?: number;
+    /** Battery units restored per charging tick (the recharge-rate dial). */
+    readonly chargePerTick?: number;
+    /** Finite per-container storage capacity. */
+    readonly storageCapacity?: number;
+    /** TTL in ticks for new orders. */
+    readonly orderTtlTicks?: number;
+    /** Number of incoming orders (initial queue and concurrent cap). */
+    readonly orderCount?: number;
+    /** Number of storage containers laid out. */
+    readonly storageContainerCount?: number;
+    /** Robot carry capacity. */
+    readonly carryCapacity?: number;
+    /** Path-cache freshness knob (ADR-0009). */
+    readonly recomputePathAfterTicks?: number;
+}
+
+/**
+ * The scenario dials actually in effect for a run — {@link ScenarioConfig} with
+ * every field resolved (defaults and floors applied). Carried on every state
+ * snapshot so the presenter UI shows the configuration a run is really using.
+ */
+export interface EffectiveScenario {
+    readonly robotCount: number;
+    readonly chargerCount: number;
+    readonly batteryDrainPerTick: number;
+    readonly chargePerTick: number;
+    readonly storageCapacity: number;
+    readonly orderTtlTicks: number;
+    readonly orderCount: number;
+    readonly storageContainerCount: number;
+    readonly carryCapacity: number;
+    readonly recomputePathAfterTicks: number;
+}
 
 /** Run status: `running` when the tick loop is live, `stopped`/`idle` otherwise. */
 export type HarnessStatus = "idle" | "running" | "stopped";
@@ -105,6 +161,10 @@ export interface InboundState {
 export interface HarnessState {
     readonly status: HarnessStatus;
     readonly runId?: string;
+    /** The pinned seed driving the current workload (ADR-0011). */
+    readonly seed: number;
+    /** The scenario dials in effect for the current sim (presenter-tunable). */
+    readonly scenario: EffectiveScenario;
     readonly tick: number;
     readonly grid: GridDims;
     readonly robots: readonly RobotState[];
@@ -182,6 +242,8 @@ const RPC_METHODS: ReadonlySet<string> = new Set<RpcMethod>([
     "stopRun",
     "getState",
     "subscribe",
+    "setScenario",
+    "reseed",
 ]);
 
 /** The outcome of {@link decode}: either a typed message or a parse failure. */

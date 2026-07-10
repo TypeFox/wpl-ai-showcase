@@ -123,6 +123,32 @@ describe("createHarnessClient", () => {
         await expect(pending).resolves.toEqual({ status: "idle", tick: 0 });
     });
 
+    it("sends setScenario dials as request params", async () => {
+        const socket = new FakeSocket();
+        const client = createHarnessClient("ws://test", {
+            socketFactory: () => socket,
+        });
+        socket.fireOpen();
+
+        void client.setScenario({ robotCount: 4, orderCount: 6 });
+        const request = socket.lastRequest();
+        expect(request.method).toBe("setScenario");
+        expect(request.params).toEqual({ robotCount: 4, orderCount: 6 });
+    });
+
+    it("sends reseed with no params (presenter-only control)", () => {
+        const socket = new FakeSocket();
+        const client = createHarnessClient("ws://test", {
+            socketFactory: () => socket,
+        });
+        socket.fireOpen();
+
+        void client.reseed();
+        const request = socket.lastRequest();
+        expect(request.method).toBe("reseed");
+        expect(request.params).toBeUndefined();
+    });
+
     it("rejects when the response carries an error", async () => {
         const socket = new FakeSocket();
         const client = createHarnessClient("ws://test", {
@@ -159,6 +185,19 @@ describe("createHarnessClient", () => {
                 kind: "tick",
                 state: {
                     status: "running",
+                    seed: 1,
+                    scenario: {
+                        robotCount: 0,
+                        chargerCount: 0,
+                        batteryDrainPerTick: 0.2,
+                        chargePerTick: 5,
+                        storageCapacity: 1,
+                        orderTtlTicks: 200,
+                        orderCount: 12,
+                        storageContainerCount: 24,
+                        carryCapacity: 1,
+                        recomputePathAfterTicks: 8,
+                    },
                     tick: 1,
                     grid: { width: 256, height: 256 },
                     robots: [],

@@ -181,6 +181,23 @@ describe("buildTopologyTiles", () => {
         expect(inbound[0]?.color).toEqual(itemColorRgba("red"));
     });
 
+    test("draws a stored-item marker on a stocked container, tinted by item color", () => {
+        const stocked = {
+            ...topology,
+            storage: [{ x: 3, y: 3, items: ["green"] }],
+        };
+        const tiles = buildTopologyTiles(stocked, 10);
+        const cell = projectIso(3, 3, 10);
+        // the marker sits on top of the container block (same column, higher up).
+        const marker = tiles.find(
+            (t) =>
+                Math.abs(t.cx - cell.sx) < 1e-6 &&
+                t.color === itemColorRgba("green"),
+        );
+        expect(marker).toBeDefined();
+        expect(marker!.cy).toBeLessThan(cell.sy - 10 * 0.35);
+    });
+
     test("scales tile geometry linearly with the tile size", () => {
         const a = buildTopologyTiles(topology, 10);
         const b = buildTopologyTiles(topology, 20);

@@ -4,7 +4,7 @@ import {
     type ConnectionStatus,
     type HarnessClient,
 } from "wpl-harness-client";
-import type { HarnessState } from "wpl-harness-server/protocol";
+import type { HarnessState, ScenarioConfig } from "wpl-harness-server/protocol";
 import { resolveHarnessUrl } from "../harness/resolveHarnessUrl";
 
 /** The two most recent tick snapshots plus the wall-clock time of the latest. */
@@ -23,8 +23,17 @@ export interface SimRun {
     readonly running: boolean;
     /** The latest tick window, or undefined before the first snapshot arrives. */
     readonly window: TickWindow | undefined;
+    /** The latest full state snapshot (carries seed + scenario), if any. */
+    readonly state: HarnessState | undefined;
     start(): void;
     stop(): void;
+    /**
+     * Re-roll the pinned workload seed (ADR-0011). Presenter-only — the AI tool
+     * surface never reaches this seam.
+     */
+    reseed(): void;
+    /** Update the presenter scenario dials; takes effect on the next start. */
+    setScenario(config: ScenarioConfig): void;
 }
 
 /**
@@ -41,6 +50,7 @@ export function useSimRun(): SimRun {
         useState<ConnectionStatus>("connecting");
     const [running, setRunning] = useState(false);
     const [window, setWindow] = useState<TickWindow | undefined>(undefined);
+    const [state, setState] = useState<HarnessState | undefined>(undefined);
     const clientRef = useRef<HarnessClient | undefined>(undefined);
     const url = resolveHarnessUrl(undefined, import.meta.env.VITE_HARNESS_URL);
 
@@ -52,6 +62,7 @@ export function useSimRun(): SimRun {
 
         const unsubscribe = client.subscribe((event) => {
             setRunning(event.state.status === "running");
+            setState(event.state);
             setWindow((prevWindow) => ({
                 prev: prevWindow?.current ?? event.state,
                 current: event.state,
@@ -70,14 +81,27 @@ export function useSimRun(): SimRun {
         connection,
         running,
         window,
+        state,
         start: () => {
-            void clientRef.current?.startRun().then((state) => {
-                setRunning(state.status === "running");
+            void clientRef.current?.startRun().then((next) => {
+                setRunning(next.status === "running");
+                setState(next);
             });
         },
         stop: () => {
-            void clientRef.current?.stopRun().then((state) => {
-                setRunning(state.status === "running");
+            void clientRef.current?.stopRun().then((next) => {
+                setRunning(next.status === "running");
+                setState(next);
+            });
+        },
+        reseed: () => {
+            void clientRef.current?.reseed().then((next) => {
+                setState(next);
+            });
+        },
+        setScenario: (config) => {
+            void clientRef.current?.setScenario(config).then((next) => {
+                setState(next);
             });
         },
     };

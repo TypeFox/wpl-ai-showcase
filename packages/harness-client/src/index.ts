@@ -6,6 +6,7 @@ import {
     type RpcMethod,
     type RpcRequest,
     type RpcResponse,
+    type ScenarioConfig,
 } from "wpl-harness-server/protocol";
 
 // the ONE shared WebSocket client for the harness seam (ADR-0017). This exact
@@ -48,6 +49,16 @@ export interface HarnessClient {
     startRun(): Promise<HarnessState>;
     stopRun(): Promise<HarnessState>;
     getState(): Promise<HarnessState>;
+    /**
+     * Update the presenter scenario dials (takes effect on the next start). A
+     * presenter-only control — NOT part of the AI tool surface (ADR-0011).
+     */
+    setScenario(config: ScenarioConfig): Promise<HarnessState>;
+    /**
+     * Re-roll the pinned seed to generate a fresh workload (ADR-0011). This is
+     * the human presenter's control; the AI never calls it.
+     */
+    reseed(): Promise<HarnessState>;
     /** Subscribe to the server event stream; returns an unsubscribe function. */
     subscribe(onEvent: (event: HarnessEvent) => void): () => void;
     /** Close the underlying socket. */
@@ -143,9 +154,13 @@ export function createHarnessClient(
     });
 
     // send a request and resolve with its correlated result (or reject on error).
-    const call = (method: RpcMethod): Promise<HarnessState> => {
+    const call = (
+        method: RpcMethod,
+        params?: unknown,
+    ): Promise<HarnessState> => {
         const id = String(nextId++);
-        const request: RpcRequest = { id, method };
+        const request: RpcRequest =
+            params === undefined ? { id, method } : { id, method, params };
         return new Promise<HarnessState>((resolve, reject) => {
             pending.set(id, (response) => {
                 if (response.error !== undefined) {
@@ -165,6 +180,8 @@ export function createHarnessClient(
         startRun: () => call("startRun"),
         stopRun: () => call("stopRun"),
         getState: () => call("getState"),
+        setScenario: (config) => call("setScenario", config),
+        reseed: () => call("reseed"),
         subscribe: (onEvent) => {
             eventListeners.add(onEvent);
             send(encode({ id: String(nextId++), method: "subscribe" }));

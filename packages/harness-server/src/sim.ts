@@ -96,6 +96,27 @@ export const DEFAULT_ORDER_TTL_TICKS = 200;
 /** Default per-color order value — uniform to start; tunable later. */
 export const DEFAULT_ORDER_VALUE = 1;
 
+/**
+ * Default number of incoming orders (IMPL-PART-2-RESOLVED.md §2 dial). This is
+ * both the size of the initial pending-order queue and the cap on concurrent
+ * pending orders — dialing it up manufactures fulfillment pressure.
+ */
+export const DEFAULT_ORDER_COUNT = 12;
+
+/**
+ * Default number of storage containers laid out (IMPL-PART-2-RESOLVED.md §2
+ * dial). The full middle band is laid out first, then trimmed to this many
+ * containers so fewer, more-contended containers can be dialed in.
+ */
+export const DEFAULT_STORAGE_CONTAINER_COUNT = 24;
+
+/**
+ * Default robot carry capacity (IMPL-PART-2-RESOLVED.md §2 dial). The built-in
+ * behavior carries one item per trip, so a capacity of 1 is the natural floor;
+ * the dial is exposed so presenters can widen it once multi-item trips exist.
+ */
+export const DEFAULT_CARRY_CAPACITY = 1;
+
 /** The closed palette of item/order colors used by the fulfillment flow. */
 export const ITEM_COLORS = ["red", "green", "blue", "yellow"] as const;
 
@@ -213,6 +234,27 @@ export interface SimSnapshot {
     readonly totalFulfillmentLatency: number;
 }
 
+/**
+ * The scenario dials actually in effect for a run — the presenter-tunable
+ * parameters from IMPL-PART-2-RESOLVED.md §2 after defaults and floors were
+ * applied. Reported by {@link GridSim.scenarioConfig} so the UI can display the
+ * configuration a run is really using (distinct from the requested options,
+ * which may omit fields).
+ */
+export interface EffectiveScenario {
+    readonly robotCount: number;
+    readonly chargerCount: number;
+    readonly batteryDrainPerTick: number;
+    /** Battery units restored per charging tick (the recharge-rate dial). */
+    readonly chargePerTick: number;
+    readonly storageCapacity: number;
+    readonly orderTtlTicks: number;
+    readonly orderCount: number;
+    readonly storageContainerCount: number;
+    readonly carryCapacity: number;
+    readonly recomputePathAfterTicks: number;
+}
+
 /** Construction options for {@link GridSim}. */
 export interface GridSimOptions {
     readonly width?: number;
@@ -232,6 +274,18 @@ export interface GridSimOptions {
     readonly storageCapacity?: number;
     /** TTL in ticks for new orders; defaults to {@link DEFAULT_ORDER_TTL_TICKS}. */
     readonly orderTtlTicks?: number;
+    /**
+     * Number of incoming orders — both the initial queue size and the concurrent
+     * cap; defaults to {@link DEFAULT_ORDER_COUNT}.
+     */
+    readonly orderCount?: number;
+    /**
+     * Maximum number of storage containers to lay out; defaults to
+     * {@link DEFAULT_STORAGE_CONTAINER_COUNT}.
+     */
+    readonly storageContainerCount?: number;
+    /** Robot carry capacity; defaults to {@link DEFAULT_CARRY_CAPACITY}. */
+    readonly carryCapacity?: number;
 }
 
 /** A storage container with mutable stock, tracked internally. */
@@ -337,6 +391,9 @@ export class GridSim {
     private readonly chargePerTick: number;
     private readonly storageCapacity: number;
     private readonly orderTtlTicks: number;
+    private readonly orderCount: number;
+    private readonly storageContainerCount: number;
+    private readonly carryCapacity: number;
     private tickCount = 0;
     private delivered = 0;
     private putAway = 0;
@@ -367,6 +424,18 @@ export class GridSim {
         this.storageCapacity =
             options.storageCapacity ?? DEFAULT_STORAGE_CAPACITY;
         this.orderTtlTicks = options.orderTtlTicks ?? DEFAULT_ORDER_TTL_TICKS;
+        this.orderCount = Math.max(
+            1,
+            options.orderCount ?? DEFAULT_ORDER_COUNT,
+        );
+        this.storageContainerCount = Math.max(
+            1,
+            options.storageContainerCount ?? DEFAULT_STORAGE_CONTAINER_COUNT,
+        );
+        this.carryCapacity = Math.max(
+            1,
+            options.carryCapacity ?? DEFAULT_CARRY_CAPACITY,
+        );
 
         // fixed I/O topology: input slot near the top-center, dropoff zone a
         // short band near the bottom-center. Storage sits in the middle so the
@@ -399,7 +468,7 @@ export class GridSim {
         // seed initial stock and a queue of orders from the deterministic PRNG.
         this.seedStock();
         this.orders = [];
-        this.seedOrders(Math.max(4, robotCount));
+        this.seedOrders(this.orderCount);
         // the put-away flow's inbound stream starts empty; items arrive over
         // ticks at the input slot (see maybeSpawnInbound).
         this.inbound = [];
@@ -426,6 +495,26 @@ export class GridSim {
                 pathAge: 0,
             });
         }
+    }
+
+    /**
+     * @returns the effective scenario dials this sim was constructed with, after
+     * defaults and floors were applied. The session echoes this back so the
+     * presenter UI can show the configuration a run is actually using.
+     */
+    scenarioConfig(): EffectiveScenario {
+        return {
+            robotCount: this.robots.length,
+            chargerCount: this.chargers.length,
+            batteryDrainPerTick: this.batteryDrainPerTick,
+            chargePerTick: this.chargePerTick,
+            storageCapacity: this.storageCapacity,
+            orderTtlTicks: this.orderTtlTicks,
+            orderCount: this.orderCount,
+            storageContainerCount: this.containers.length,
+            carryCapacity: this.carryCapacity,
+            recomputePathAfterTicks: this.recomputePathAfterTicks,
+        };
     }
 
     /** @returns an immutable snapshot of the current discrete state. */
@@ -1031,8 +1120,8 @@ export class GridSim {
      * and replaces fulfilled/expired orders over time.
      */
     private maybeSpawnOrders(): void {
-        const MAX_PENDING = 12;
-        if (this.orders.length >= MAX_PENDING) {
+        // the concurrent cap is the configured order count (a presenter dial).
+        if (this.orders.length >= this.orderCount) {
             return;
         }
         // ~1-in-8 ticks a new order arrives.
@@ -1209,9 +1298,13 @@ export class GridSim {
         const bottomMargin = Math.max(2, Math.floor(height / 6));
         let id = 0;
         // containers on every 3rd column and every 3rd row so single-cell
-        // aisles separate them (robots path around; queue in the aisles).
+        // aisles separate them (robots path around; queue in the aisles). Stop
+        // once the configured container count is reached (a presenter dial).
         for (let y = topMargin; y < height - bottomMargin; y += 3) {
             for (let x = 1; x < width - 1; x += 3) {
+                if (id >= this.storageContainerCount) {
+                    return;
+                }
                 this.containers.push({
                     id,
                     x,

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { SimRun } from "../sim/useSimRun";
 import { interpolateRobots, type RobotView } from "../sim/simRender";
 import { WebGpuSimRenderer } from "../sim/webgpuRenderer";
+import { PresenterControls } from "./PresenterControls";
 
 // the 3D simulation view: a WebGPU isometric render of the quantized grid and
 // the robots (ADR-0007). The discrete tick snapshots arrive over the harness
@@ -29,7 +30,16 @@ const TICK_DURATION_MS = 250;
 export function SimView({ simRun }: { simRun: SimRun }): React.JSX.Element {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const [status, setStatus] = useState<GpuStatus>("initializing");
-    const { connection, running, window: tickWindow, start, stop } = simRun;
+    const {
+        connection,
+        running,
+        window: tickWindow,
+        state,
+        start,
+        stop,
+        reseed,
+        setScenario,
+    } = simRun;
 
     // keep the latest tick window in a ref so the animation loop reads it
     // without re-subscribing the rAF callback on every tick.
@@ -148,6 +158,15 @@ export function SimView({ simRun }: { simRun: SimRun }): React.JSX.Element {
                     {running ? "Pause" : "Run"}
                 </button>
             </div>
+            {state !== undefined ? (
+                <PresenterControls
+                    seed={state.seed}
+                    scenario={state.scenario}
+                    enabled={connection === "connected"}
+                    onReseed={reseed}
+                    onSetScenario={setScenario}
+                />
+            ) : null}
             <div className="sim-status" data-testid="sim-status">
                 {STATUS_LABEL[status]}
             </div>

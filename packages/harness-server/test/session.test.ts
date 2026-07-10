@@ -40,6 +40,21 @@ describe("HarnessSession.dispatch", () => {
         expect(state.runId).toBe("run-1");
     });
 
+    it("resumes a paused run without resetting the sim or run id", () => {
+        const session = new HarnessSession();
+        session.startRun();
+        session.tickOnce();
+        session.tickOnce();
+        session.stopRun();
+
+        const response = session.dispatch({ id: "1", method: "startRun" });
+        const state = response.result as HarnessState;
+        // same run, and the tick count is preserved rather than reset to 0.
+        expect(state.status).toBe("running");
+        expect(state.runId).toBe("run-1");
+        expect(state.tick).toBe(2);
+    });
+
     it("acknowledges subscribe with the current state", () => {
         const session = new HarnessSession();
         const response = session.dispatch({ id: "1", method: "subscribe" });
@@ -56,6 +71,98 @@ describe("HarnessSession.dispatch", () => {
         const request = { id: "1", method: "explode" } as unknown as RpcRequest;
         const response = session.dispatch(request);
         expect(response.error?.code).toBe(RPC_METHOD_NOT_FOUND);
+    });
+});
+
+describe("HarnessSession seeding (ADR-0011)", () => {
+    it("pins the seed so restarting reproduces the identical workload", () => {
+        const session = new HarnessSession();
+        session.startRun();
+        for (let t = 0; t < 40; t += 1) {
+            session.tickOnce();
+        }
+        const first = session.getState();
+
+        // stop, then start again from idle-equivalent: reset to idle first.
+        session.stopRun();
+        // a fresh start on the SAME pinned seed must replay the same workload.
+        session.resetToIdle();
+        session.startRun();
+        for (let t = 0; t < 40; t += 1) {
+            session.tickOnce();
+        }
+        const second = session.getState();
+
+        expect(second.orders).toEqual(first.orders);
+        expect(second.delivered).toBe(first.delivered);
+        expect(second.robots).toEqual(first.robots);
+    });
+
+    it("reseed re-rolls the pinned seed, changing the workload on restart", () => {
+        const session = new HarnessSession();
+        session.startRun();
+        for (let t = 0; t < 40; t += 1) {
+            session.tickOnce();
+        }
+        const before = session.getState();
+
+        session.stopRun();
+        session.resetToIdle();
+        // user-only reseed: fresh conditions on demand.
+        const reseeded = session.reseed();
+        expect(reseeded.seed).not.toBe(before.seed);
+
+        session.startRun();
+        for (let t = 0; t < 40; t += 1) {
+            session.tickOnce();
+        }
+        const after = session.getState();
+        expect(after.orders).not.toEqual(before.orders);
+    });
+
+    it("carries the pinned seed and effective scenario on state", () => {
+        const session = new HarnessSession();
+        const state = session.getState();
+        expect(typeof state.seed).toBe("number");
+        expect(state.scenario.robotCount).toBe(8);
+        expect(state.scenario.chargePerTick).toBeGreaterThan(0);
+    });
+});
+
+describe("HarnessSession scenario dials", () => {
+    it("applies scenario dials on the next start from idle", () => {
+        const session = new HarnessSession();
+        session.setScenario({ robotCount: 4, orderCount: 5, chargerCount: 2 });
+        const state = session.startRun();
+        expect(state.robots).toHaveLength(4);
+        expect(state.orders).toHaveLength(5);
+        expect(state.chargers).toHaveLength(2);
+        expect(state.scenario.robotCount).toBe(4);
+    });
+
+    it("dispatches setScenario and reseed as coarse verbs", () => {
+        const session = new HarnessSession();
+        const set = session.dispatch({
+            id: "1",
+            method: "setScenario",
+            params: { orderTtlTicks: 50 },
+        });
+        expect(set.error).toBeUndefined();
+        const reseed = session.dispatch({ id: "2", method: "reseed" });
+        expect(reseed.error).toBeUndefined();
+        const state = reseed.result as HarnessState;
+        expect(typeof state.seed).toBe("number");
+    });
+
+    it("does not reseed as a side effect of startRun (ADR-0011)", () => {
+        const session = new HarnessSession();
+        const seed = session.getState().seed;
+        session.startRun();
+        session.stopRun();
+        session.resetToIdle();
+        session.startRun();
+        // starting a run never changes the workload; only reseed does.
+        expect(session.getState().seed).toBe(seed);
     });
 });
 

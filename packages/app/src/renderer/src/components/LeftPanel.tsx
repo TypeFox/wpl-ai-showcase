@@ -26,7 +26,9 @@ export function LeftPanel(): React.JSX.Element {
             <section className="left-panel-section">
                 <h2>Controls</h2>
                 <p className="placeholder">
-                    Scenario dials and the reseed control land in a later slice.
+                    Presenter scenario dials and the user-only reseed control
+                    live with the sim view (right pane). They are deliberately
+                    not part of the AI tool surface (ADR-0011).
                 </p>
             </section>
         </aside>

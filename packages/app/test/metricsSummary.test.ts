@@ -4,6 +4,19 @@ import { summarizeMetrics } from "../src/renderer/src/sim/metricsSummary";
 
 const state = (over: Partial<HarnessState>): HarnessState => ({
     status: "running",
+    seed: 1,
+    scenario: {
+        robotCount: 0,
+        chargerCount: 0,
+        batteryDrainPerTick: 0.2,
+        chargePerTick: 5,
+        storageCapacity: 1,
+        orderTtlTicks: 200,
+        orderCount: 12,
+        storageContainerCount: 24,
+        carryCapacity: 1,
+        recomputePathAfterTicks: 8,
+    },
     tick: 0,
     grid: { width: 8, height: 8 },
     robots: [],

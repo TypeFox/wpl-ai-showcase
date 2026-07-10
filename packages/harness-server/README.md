@@ -9,9 +9,19 @@ Electron renderer — reach it exclusively over that socket via the shared
 [`wpl-harness-client`](../harness-client) package.
 
 The RPC surface is deliberately **coarse and stable**: session/control verbs
-(`startRun`, `stopRun`, `getState`) plus a `subscribe`/event stream. It is **not**
+(`startRun`, `stopRun`, `getState`) plus the presenter-only controls
+(`setScenario`, `reseed`) and a `subscribe`/event stream. It is **not**
 a remoting of the seven ADR-0012 AI tools — those stay server-internal inside the
 harness loop and never cross the wire.
+
+`setScenario` and `reseed` are the **human presenter's** controls (ADR-0011):
+`setScenario` tunes the scenario dials (order TTL, battery drain/recharge, robot
+and charger counts, incoming orders, storage containers, carry capacity — applied
+on the next start from idle), and `reseed` re-rolls the pinned workload seed. They
+are deliberately **separate verbs from run control** and must never be exposed to
+the AI tool surface — the AI always faces a stated, constant workload it cannot
+change. Every state snapshot carries the pinned `seed` and the effective
+`scenario` so the UI can display the configuration a run is really using.
 
 ## What's in the folder?
 
