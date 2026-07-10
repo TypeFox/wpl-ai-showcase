@@ -85,6 +85,17 @@ export const CHARGED_ENOUGH_FRACTION = 0.8;
 /** Default finite capacity of each storage container (put-away is bounded). */
 export const DEFAULT_STORAGE_CAPACITY = 6;
 
+/**
+ * Default TTL (in ticks) for newly created orders. Delivered before TTL =
+ * scored; expired = penalty. A generous default so the built-in hardcoded
+ * behavior has room to fulfill; presenters dial this down to manufacture
+ * pressure.
+ */
+export const DEFAULT_ORDER_TTL_TICKS = 200;
+
+/** Default per-color order value — uniform to start; tunable later. */
+export const DEFAULT_ORDER_VALUE = 1;
+
 /** The closed palette of item/order colors used by the fulfillment flow. */
 export const ITEM_COLORS = ["red", "green", "blue", "yellow"] as const;
 
@@ -167,6 +178,10 @@ export interface OrderState {
     readonly color: ItemColor;
     /** True once a robot has claimed this order (index-priority; no races). */
     readonly claimed: boolean;
+    /** Ticks remaining before this order expires. */
+    readonly ttlRemaining: number;
+    /** Point value for fulfilling this order (uniform to start; tunable later). */
+    readonly value: number;
 }
 
 /** An immutable snapshot of the discrete sim at a tick boundary. */
@@ -190,6 +205,12 @@ export interface SimSnapshot {
     readonly delivered: number;
     /** Cumulative count of inbound items stored (put-away) so far this run. */
     readonly putAway: number;
+    /** Cumulative count of orders that expired (TTL elapsed before delivery). */
+    readonly expired: number;
+    /** Cumulative count of blocked-path events (robot waited due to obstacle). */
+    readonly blockedEvents: number;
+    /** Sum of fulfillment latencies (ticks from order creation to delivery). */
+    readonly totalFulfillmentLatency: number;
 }
 
 /** Construction options for {@link GridSim}. */
@@ -209,6 +230,8 @@ export interface GridSimOptions {
     readonly chargePerTick?: number;
     /** Finite per-container capacity; defaults to {@link DEFAULT_STORAGE_CAPACITY}. */
     readonly storageCapacity?: number;
+    /** TTL in ticks for new orders; defaults to {@link DEFAULT_ORDER_TTL_TICKS}. */
+    readonly orderTtlTicks?: number;
 }
 
 /** A storage container with mutable stock, tracked internally. */
@@ -225,6 +248,12 @@ interface Order {
     id: number;
     color: ItemColor;
     claimedBy: number | undefined;
+    /** The tick on which this order was created. */
+    createdAtTick: number;
+    /** Ticks remaining before this order expires. */
+    ttlRemaining: number;
+    /** Point value for fulfilling this order. */
+    value: number;
 }
 
 /** A charger cell, tracked internally with its current occupant (if any). */
@@ -307,9 +336,13 @@ export class GridSim {
     private readonly batteryDrainPerTick: number;
     private readonly chargePerTick: number;
     private readonly storageCapacity: number;
+    private readonly orderTtlTicks: number;
     private tickCount = 0;
     private delivered = 0;
     private putAway = 0;
+    private expired = 0;
+    private blockedEvents = 0;
+    private totalFulfillmentLatency = 0;
     private nextOrderId = 0;
     private nextInboundId = 0;
 
@@ -333,6 +366,7 @@ export class GridSim {
         this.chargePerTick = options.chargePerTick ?? DEFAULT_CHARGE_PER_TICK;
         this.storageCapacity =
             options.storageCapacity ?? DEFAULT_STORAGE_CAPACITY;
+        this.orderTtlTicks = options.orderTtlTicks ?? DEFAULT_ORDER_TTL_TICKS;
 
         // fixed I/O topology: input slot near the top-center, dropoff zone a
         // short band near the bottom-center. Storage sits in the middle so the
@@ -420,6 +454,8 @@ export class GridSim {
                 id: o.id,
                 color: o.color,
                 claimed: o.claimedBy !== undefined,
+                ttlRemaining: o.ttlRemaining,
+                value: o.value,
             })),
             chargers: this.chargers.map((c) => ({
                 id: c.id,
@@ -433,6 +469,9 @@ export class GridSim {
             })),
             delivered: this.delivered,
             putAway: this.putAway,
+            expired: this.expired,
+            blockedEvents: this.blockedEvents,
+            totalFulfillmentLatency: this.totalFulfillmentLatency,
         };
     }
 
@@ -447,9 +486,11 @@ export class GridSim {
         // top the input slot up with inbound items for the put-away flow before
         // robots evaluate, so a robot can claim work this same tick.
         this.maybeSpawnInbound();
+        this.maybeSpawnOrders();
         for (const robot of this.robots) {
             this.stepRobot(robot);
         }
+        this.expireOrders();
         this.tickCount += 1;
         return this.snapshot();
     }
@@ -676,6 +717,7 @@ export class GridSim {
             // blocked by another robot: wait and force a replan next tick.
             robot.path = [];
             robot.pathAge = this.recomputePathAfterTicks;
+            this.blockedEvents += 1;
             return;
         }
 
@@ -965,6 +1007,49 @@ export class GridSim {
     }
 
     /**
+     * Tick down TTL on all pending orders and expire any whose TTL has elapsed.
+     * Expired orders are removed and the expired counter is bumped. A robot
+     * working an expired order will discover it missing on arrival and reset.
+     */
+    private expireOrders(): void {
+        let i = 0;
+        while (i < this.orders.length) {
+            const order = this.orders[i]!;
+            order.ttlRemaining -= 1;
+            if (order.ttlRemaining <= 0) {
+                this.orders.splice(i, 1);
+                this.expired += 1;
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    /**
+     * Occasionally spawn a new order, drawn deterministically from the PRNG.
+     * Keeps a modest cap on concurrent orders so the queue stays manageable,
+     * and replaces fulfilled/expired orders over time.
+     */
+    private maybeSpawnOrders(): void {
+        const MAX_PENDING = 12;
+        if (this.orders.length >= MAX_PENDING) {
+            return;
+        }
+        // ~1-in-8 ticks a new order arrives.
+        if (this.rng() < 0.125) {
+            this.orders.push({
+                id: this.nextOrderId,
+                color: this.randomColor(),
+                claimedBy: undefined,
+                createdAtTick: this.tickCount,
+                ttlRemaining: this.orderTtlTicks,
+                value: DEFAULT_ORDER_VALUE,
+            });
+            this.nextOrderId += 1;
+        }
+    }
+
+    /**
      * Release whatever a robot had claimed (an order or an inbound item) and
      * reset it to idle. Used when the resource vanished before arrival.
      *
@@ -1096,7 +1181,7 @@ export class GridSim {
         return best;
     }
 
-    /** Complete a robot's order: remove it and bump the delivered counter. */
+    /** Complete a robot's order: remove it, score it, and track latency. */
     private completeOrder(robot: Robot): void {
         const id = robot.orderId;
         if (id === undefined) {
@@ -1104,6 +1189,9 @@ export class GridSim {
         }
         const idx = this.orders.findIndex((o) => o.id === id);
         if (idx >= 0) {
+            const order = this.orders[idx]!;
+            const latency = this.tickCount - order.createdAtTick;
+            this.totalFulfillmentLatency += latency;
             this.orders.splice(idx, 1);
             this.delivered += 1;
         }
@@ -1184,13 +1272,16 @@ export class GridSim {
         }
     }
 
-    /** Seed the initial pending-order queue with deterministic colors. */
+    /** Seed the initial pending-order queue with deterministic colors and TTL. */
     private seedOrders(count: number): void {
         for (let i = 0; i < count; i += 1) {
             this.orders.push({
                 id: this.nextOrderId,
                 color: this.randomColor(),
                 claimedBy: undefined,
+                createdAtTick: this.tickCount,
+                ttlRemaining: this.orderTtlTicks,
+                value: DEFAULT_ORDER_VALUE,
             });
             this.nextOrderId += 1;
         }

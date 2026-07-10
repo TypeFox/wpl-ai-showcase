@@ -75,6 +75,10 @@ export interface OrderState {
     readonly id: number;
     readonly color: string;
     readonly claimed: boolean;
+    /** Ticks remaining before this order expires. */
+    readonly ttlRemaining: number;
+    /** Point value for fulfilling this order. */
+    readonly value: number;
 }
 
 /** A charger cell; robots occupy it to recharge (scarce, contended). */
@@ -120,6 +124,12 @@ export interface HarnessState {
     readonly delivered: number;
     /** Cumulative count of inbound items stored (put-away) so far this run. */
     readonly putAway: number;
+    /** Cumulative count of orders that expired (TTL elapsed before delivery). */
+    readonly expired: number;
+    /** Cumulative count of blocked-path events (robot waited due to obstacle). */
+    readonly blockedEvents: number;
+    /** Sum of fulfillment latencies (ticks from creation to delivery). */
+    readonly totalFulfillmentLatency: number;
 }
 
 /** A server→client event payload (the `subscribe` stream). Stubbed for now. */

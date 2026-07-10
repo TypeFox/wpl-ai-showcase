@@ -48,11 +48,22 @@ describe("protocol encode/decode", () => {
                     storage: [
                         { id: 0, x: 10, y: 10, items: ["red"], capacity: 6 },
                     ],
-                    orders: [{ id: 0, color: "red", claimed: false }],
+                    orders: [
+                        {
+                            id: 0,
+                            color: "red",
+                            claimed: false,
+                            ttlRemaining: 200,
+                            value: 1,
+                        },
+                    ],
                     chargers: [{ id: 0, x: 0, y: 255 }],
                     inbound: [{ id: 0, color: "blue", claimed: false }],
                     delivered: 0,
                     putAway: 0,
+                    expired: 0,
+                    blockedEvents: 0,
+                    totalFulfillmentLatency: 0,
                 },
             },
         };

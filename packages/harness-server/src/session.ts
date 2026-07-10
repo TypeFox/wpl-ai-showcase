@@ -41,6 +41,9 @@ export class HarnessSession {
             inbound: frame.inbound,
             delivered: frame.delivered,
             putAway: frame.putAway,
+            expired: frame.expired,
+            blockedEvents: frame.blockedEvents,
+            totalFulfillmentLatency: frame.totalFulfillmentLatency,
             ...(this.runId === undefined ? {} : { runId: this.runId }),
         };
         return state;
