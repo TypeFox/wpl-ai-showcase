@@ -22,8 +22,11 @@
         "test": "echo 'No tests'"
     },
     "dependencies": {
-        "wpl-language": "0.0.1",
         "chalk": "~5.6.2",
-        "commander": "~15.0.0"
+        "commander": "~15.0.0",
+        "wpl-language": "0.0.1"
+    },
+    "devDependencies": {
+        "@types/node": "^22.20.0"
     }
 }

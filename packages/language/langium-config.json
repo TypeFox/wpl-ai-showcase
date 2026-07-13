@@ -7,6 +7,10 @@
             "fileExtensions": ["wpl"],
             "textMate": {
                 "out": "syntaxes/wpl.tmLanguage.json"
+            },
+            "caseInsensitive": true,
+            "chevrotainParserConfig": {
+                "maxLookahead": 1
             }
         }
     ],
