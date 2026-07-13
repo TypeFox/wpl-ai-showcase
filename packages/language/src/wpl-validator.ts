@@ -9,7 +9,7 @@ export function registerValidationChecks(services: WplServices) {
     const registry = services.validation.ValidationRegistry;
     const validator = services.validation.WplValidator;
     const checks: ValidationChecks<WplAstType> = {
-        Policy: validator.checkPolicy
+        Policy: validator.checkPolicy,
     };
     registry.register(checks, validator);
 }
@@ -18,25 +18,25 @@ export function registerValidationChecks(services: WplServices) {
  * Implementation of custom validations.
  */
 export class WplValidator {
-
     /**
      * Checks certain policy properties, ensuring that no two ones are the same
-     * @param policy 
-     * @param accept 
+     * @param policy
+     * @param accept
      */
-    checkPolicy(
-        policy: Policy,
-        accept: ValidationAcceptor
-    ): void {
+    checkPolicy(policy: Policy, accept: ValidationAcceptor): void {
         const rules = policy.rules;
         const ruleDescrips: Set<string> = new Set<string>();
         for (const rule of rules) {
             if (ruleDescrips.has(rule.description)) {
                 // duplicate
-                accept("error", "Rule descriptions must be unique across rules", {
-                    node: rule,
-                    property: 'description'
-                });
+                accept(
+                    "error",
+                    "Rule descriptions must be unique across rules",
+                    {
+                        node: rule,
+                        property: "description",
+                    },
+                );
             } else {
                 ruleDescrips.add(rule.description);
             }
@@ -44,13 +44,16 @@ export class WplValidator {
             // check for empty rules
             if (rule.stmts.length === 0) {
                 // policy should have rules
-                accept("warning", "Rules should be non-empty with zero or more statements.", {
-                    node: rule
-                });
+                accept(
+                    "warning",
+                    "Rules should be non-empty with zero or more statements.",
+                    {
+                        node: rule,
+                    },
+                );
             }
         }
 
         // TODO ensure that policies don't have conditions that overlap (i.e. more than one rule that matches the same condition)
     }
-
 }
