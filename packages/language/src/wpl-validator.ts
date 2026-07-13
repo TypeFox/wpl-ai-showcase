@@ -1,5 +1,5 @@
 import type { ValidationAcceptor, ValidationChecks } from "langium";
-import type { WplAstType, Person } from "./generated/ast.js";
+import type { Policy, WplAstType } from "./generated/ast.js";
 import type { WplServices } from "./wpl-module.js";
 
 /**
@@ -9,7 +9,7 @@ export function registerValidationChecks(services: WplServices) {
     const registry = services.validation.ValidationRegistry;
     const validator = services.validation.WplValidator;
     const checks: ValidationChecks<WplAstType> = {
-        Person: validator.checkPersonStartsWithCapital,
+        Policy: validator.checkPolicy
     };
     registry.register(checks, validator);
 }
@@ -18,18 +18,39 @@ export function registerValidationChecks(services: WplServices) {
  * Implementation of custom validations.
  */
 export class WplValidator {
-    checkPersonStartsWithCapital(
-        person: Person,
-        accept: ValidationAcceptor,
+
+    /**
+     * Checks certain policy properties, ensuring that no two ones are the same
+     * @param policy 
+     * @param accept 
+     */
+    checkPolicy(
+        policy: Policy,
+        accept: ValidationAcceptor
     ): void {
-        if (person.name) {
-            const firstChar = person.name.substring(0, 1);
-            if (firstChar.toUpperCase() !== firstChar) {
-                accept("warning", "Person name should start with a capital.", {
-                    node: person,
-                    property: "name",
+        const rules = policy.rules;
+        const ruleDescrips: Set<string> = new Set<string>();
+        for (const rule of rules) {
+            if (ruleDescrips.has(rule.description)) {
+                // duplicate
+                accept("error", "Rule descriptions must be unique across rules", {
+                    node: rule,
+                    property: 'description'
+                });
+            } else {
+                ruleDescrips.add(rule.description);
+            }
+
+            // check for empty rules
+            if (rule.stmts.length === 0) {
+                // policy should have rules
+                accept("warning", "Rules should be non-empty with zero or more statements.", {
+                    node: rule
                 });
             }
         }
+
+        // TODO ensure that policies don't have conditions that overlap (i.e. more than one rule that matches the same condition)
     }
+
 }

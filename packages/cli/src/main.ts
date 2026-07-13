@@ -1,4 +1,4 @@
-import type { Model } from "wpl-language";
+import type { Policy } from "wpl-language";
 import { createWplServices, WplLanguageMetaData } from "wpl-language";
 import chalk from "chalk";
 import { Command } from "commander";
@@ -18,7 +18,7 @@ export const generateAction = async (
     opts: GenerateOptions,
 ): Promise<void> => {
     const services = createWplServices(NodeFileSystem).Wpl;
-    const model = await extractAstNode<Model>(fileName, services);
+    const model = await extractAstNode<Policy>(fileName, services);
     const generatedFilePath = generateJavaScript(
         model,
         fileName,

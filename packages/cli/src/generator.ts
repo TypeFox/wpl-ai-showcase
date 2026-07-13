@@ -1,11 +1,11 @@
-import type { Model } from "wpl-language";
+import type { Policy } from "wpl-language";
 import { expandToNode, joinToNode, toString } from "langium/generate";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { extractDestinationAndName } from "./util.js";
 
 export function generateJavaScript(
-    model: Model,
+    policy: Policy,
     filePath: string,
     destination: string | undefined,
 ): string {
@@ -15,7 +15,7 @@ export function generateJavaScript(
     const fileNode = expandToNode`
         "use strict";
 
-        ${joinToNode(model.greetings, (greeting) => `console.log('Hello, ${greeting.person.ref?.name}!');`, { appendNewLineIfNotEmpty: true })}
+        ${joinToNode(policy.rules, (rule) => `console.log('Rule: ${rule.description}!');`, { appendNewLineIfNotEmpty: true })}
     `.appendNewLineIfNotEmpty();
 
     if (!fs.existsSync(data.destination)) {

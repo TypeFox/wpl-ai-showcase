@@ -2,16 +2,16 @@ import { afterEach, beforeAll, describe, expect, test } from "vitest";
 import { EmptyFileSystem, type LangiumDocument } from "langium";
 import { expandToString as s } from "langium/generate";
 import { clearDocuments, parseHelper } from "langium/test";
-import type { Model } from "wpl-language";
-import { createWplServices, isModel } from "wpl-language";
+import type { Policy } from "wpl-language";
+import { createWplServices, isPolicy } from "wpl-language";
 
 let services: ReturnType<typeof createWplServices>;
-let parse: ReturnType<typeof parseHelper<Model>>;
-let document: LangiumDocument<Model> | undefined;
+let parse: ReturnType<typeof parseHelper<Policy>>;
+let document: LangiumDocument<Policy> | undefined;
 
 beforeAll(async () => {
     services = createWplServices(EmptyFileSystem);
-    parse = parseHelper<Model>(services.Wpl);
+    parse = parseHelper<Policy>(services.Wpl);
 
     // activate the following if your linking test requires elements from a built-in library, for example
     // await services.shared.workspace.WorkspaceManager.initializeWorkspace([]);
@@ -24,10 +24,10 @@ afterEach(async () => {
 });
 
 describe("Linking tests", () => {
-    test("linking of greetings", async () => {
+    // TODO There is no rule linking, change this still
+    test("linking of rules", async () => {
         document = await parse(`
-            person Langium
-            Hello Langium!
+            rule "Langium" when true {}
         `);
 
         expect(
@@ -36,8 +36,8 @@ describe("Linking tests", () => {
             // and then evaluate the cross references we're interested in by checking
             //  the referenced AST element as well as for a potential error message;
             checkDocumentValid(document) ||
-                document.parseResult.value.greetings
-                    .map((g) => g.person.ref?.name || g.person.error?.message)
+                document.parseResult.value.rules
+                    .map((r) => r.description)
                     .join("\n"),
         ).toBe(s`
             Langium
@@ -54,8 +54,8 @@ function checkDocumentValid(document: LangiumDocument): string | undefined {
     `) ||
         (document.parseResult.value === undefined &&
             `ParseResult is 'undefined'.`) ||
-        (!isModel(document.parseResult.value) &&
-            `Root AST object is a ${document.parseResult.value.$type}, expected a 'Model'.`) ||
+        (!isPolicy(document.parseResult.value) &&
+            `Root AST object is a ${document.parseResult.value.$type}, expected a 'Policy'.`) ||
         undefined
     );
 }
