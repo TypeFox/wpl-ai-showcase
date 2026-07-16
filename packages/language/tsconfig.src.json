@@ -5,7 +5,8 @@
         // is a referenced project, so it must actually emit js + d.ts
         "noEmit": false,
         "rootDir": "src",
-        "outDir": "out"
+        "outDir": "out",
+        "types": ["node"]
     },
     "include": ["src/**/*.ts"]
 }

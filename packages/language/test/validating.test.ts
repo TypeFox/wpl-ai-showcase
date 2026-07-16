@@ -15,8 +15,9 @@ beforeAll(async () => {
     const doParse = parseHelper<Policy>(services.Wpl);
     parse = (input: string) => doParse(input, { validation: true });
 
-    // activate the following if your linking test requires elements from a built-in library, for example
-    // await services.shared.workspace.WorkspaceManager.initializeWorkspace([]);
+    // load the built-in library so primitive type references (e.g. `Number`)
+    // resolve against the `type` declarations it provides
+    await services.shared.workspace.WorkspaceManager.initializeWorkspace([]);
 });
 
 describe("Validating", () => {
