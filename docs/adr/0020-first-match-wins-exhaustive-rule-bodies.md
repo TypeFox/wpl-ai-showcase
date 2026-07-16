@@ -1,8 +1,10 @@
 ---
-status: accepted
+status: superseded by ADR-0022
 ---
 
 # Policy arbitration is first-match-wins with commit-on-match; rule bodies are exhaustive
+
+> **Superseded by [ADR-0022](0022-yield-explicit-fall-through.md).** Fall-through — rejected below — is now a first-class feature via the `yield` statement. The "exactly one action on every path" invariant this ADR describes was never implemented. First-match-wins ordering and "priority is file order" survive; the no-fall-through and exhaustiveness claims do not.
 
 A policy is an **ordered list of guarded rules plus one mandatory `default`**. Each tick, rules are evaluated top-to-bottom; the **first** rule whose `when` guard is true **fires**, its body runs, and the tick is **over** — no later rule (not even `default`) is consulted. If no guard matches, `default` runs. Every rule body must yield **exactly one action on every path** (every `if` has an `else` or all branches act; every `match` arm acts), verified statically by the type checker.
 

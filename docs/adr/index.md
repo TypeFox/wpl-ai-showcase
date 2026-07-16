@@ -23,8 +23,9 @@ These record decisions for the Warehouse Robotics Sim (Slot 2) that are hard to 
 | [0017](0017-harness-behind-ws-rpc-seam-thin-clients.md) | Harness behind a WebSocket/JSON-RPC seam; web and Electron are both thin clients |
 | [0018](0018-oxlint-replaces-eslint.md) | oxlint replaces ESLint as the project linter |
 | [0019](0019-biome-for-formatting.md) | Biome for code formatting; no Prettier |
-| [0020](0020-first-match-wins-exhaustive-rule-bodies.md) | First-match-wins policy arbitration; rule bodies are exhaustive; no state machine |
+| [0020](0020-first-match-wins-exhaustive-rule-bodies.md) | ~~First-match-wins policy arbitration; rule bodies are exhaustive; no state machine~~ (superseded by ADR-0022) |
 | [0021](0021-rule-names-are-non-semantic-optional-labels.md) | Rule names are non-semantic, optional labels; nothing cross-references a rule |
+| [0022](0022-yield-explicit-fall-through.md) | `yield` is explicit same-tick fall-through; overturns ADR-0020; `default` mandatory, cannot yield |
 
 ---
 
