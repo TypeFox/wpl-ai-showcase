@@ -11,8 +11,17 @@ entry Policy:
     ) |
     // regular rules file
     (
-        rules+=Rule
-    )*;
+        (
+            rules+=Rule
+        )*
+        defaultRule=DefaultRule
+    );
+
+/**
+ * General body pattern
+ */
+fragment Block:
+    '{' stmts+=Stmt* '}';
 
 /**
  * Policy rule, named policy with 
@@ -20,14 +29,18 @@ entry Policy:
 Rule:
     'rule' description=STRING 'when' guard=Expr Block;
 
-fragment Block:
-    '{' stmts+=Stmt* '}';
+/**
+ * Base rule w/ no constraint
+ * Always runs once reached, cannot yield, always last
+ */
+DefaultRule:
+    'default' Block;
 
 /**
  * Generalized WPL statements
  */
 Stmt:
-    Branch | LetDecl | Call | Match;
+    Branch | LetDecl | Call | Match | Yield | Done;
 
 /**
  * Branching instruction
@@ -98,6 +111,21 @@ Match:
         (none='none' '=>' Block)?
         ((value='value' '(' param=ParamDecl ')' ) '=>' Block)?
     '}';
+
+/**
+ * Yield stops executing the current rule,
+ * and yields to the next one below.
+ * Doesn't do anything to side-effects generated so far
+ */
+Yield:
+    {infer Yield} 'yield';
+
+/**
+ * Indicates we're finished evaluating rules,
+ * provides a means to perform an early exit
+ */
+Done:
+    {infer Done} 'done';
 
 /**
  * Referenceable parameter that we can work with

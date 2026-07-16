@@ -4,7 +4,11 @@ import {
     type ConnectionStatus,
     type HarnessClient,
 } from "wpl-harness-client";
-import type { HarnessState, ScenarioConfig } from "wpl-harness-server/protocol";
+import type {
+    HarnessState,
+    ScenarioConfig,
+    SpeedConfig,
+} from "wpl-harness-server/protocol";
 import { resolveHarnessUrl } from "../harness/resolveHarnessUrl";
 
 /** The two most recent tick snapshots plus the wall-clock time of the latest. */
@@ -39,6 +43,8 @@ export interface SimRun {
     reseed(): void;
     /** Update the presenter scenario dials; takes effect on the next start. */
     setScenario(config: ScenarioConfig): void;
+    /** Update the presenter speed (tick interval); takes effect on the next restart. */
+    setSpeed(config: SpeedConfig): void;
 }
 
 /**
@@ -112,6 +118,11 @@ export function useSimRun(): SimRun {
         },
         setScenario: (config) => {
             void clientRef.current?.setScenario(config).then((next) => {
+                setState(next);
+            });
+        },
+        setSpeed: (config) => {
+            void clientRef.current?.setSpeed(config).then((next) => {
                 setState(next);
             });
         },

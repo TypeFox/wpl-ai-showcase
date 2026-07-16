@@ -149,6 +149,19 @@ describe("createHarnessClient", () => {
         expect(request.params).toBeUndefined();
     });
 
+    it("sends setSpeed with the tick interval as request params", async () => {
+        const socket = new FakeSocket();
+        const client = createHarnessClient("ws://test", {
+            socketFactory: () => socket,
+        });
+        socket.fireOpen();
+
+        void client.setSpeed({ tickIntervalMs: 125 });
+        const request = socket.lastRequest();
+        expect(request.method).toBe("setSpeed");
+        expect(request.params).toEqual({ tickIntervalMs: 125 });
+    });
+
     it("sends restartRun with no params (presenter-only control)", () => {
         const socket = new FakeSocket();
         const client = createHarnessClient("ws://test", {
@@ -211,6 +224,7 @@ describe("createHarnessClient", () => {
                         carryCapacity: 1,
                         recomputePathAfterTicks: 8,
                     },
+                    tickIntervalMs: 250,
                     tick: 1,
                     grid: { width: 256, height: 256 },
                     robots: [],

@@ -2,14 +2,15 @@ import { WebSocketServer, type WebSocket } from "ws";
 import { HarnessSession } from "./session.js";
 import { decode, encode, type RpcNotification } from "./protocol.js";
 
-/** The wall-clock interval between sim ticks, in milliseconds. */
-const TICK_INTERVAL_MS = 250;
-
 /** Options for {@link startHarnessServer}. */
 export interface HarnessServerOptions {
     /** Port to bind; `0` (default) asks the OS for an ephemeral port. */
     readonly port?: number;
-    /** Milliseconds between sim ticks while running (default {@link TICK_INTERVAL_MS}). */
+    /**
+     * Fixed milliseconds between sim ticks, overriding the session's presenter
+     * speed. Intended for tests that need a deterministic cadence; when omitted
+     * the loop uses the session's tick interval so the speed control takes effect.
+     */
     readonly tickIntervalMs?: number;
 }
 
@@ -38,7 +39,7 @@ export function startHarnessServer(
     options: HarnessServerOptions = {},
 ): Promise<RunningHarnessServer> {
     const requestedPort = options.port ?? 0;
-    const tickIntervalMs = options.tickIntervalMs ?? TICK_INTERVAL_MS;
+    const tickIntervalOverride = options.tickIntervalMs;
 
     return new Promise((resolve, reject) => {
         const wss = new WebSocketServer({
@@ -59,6 +60,20 @@ export function startHarnessServer(
                     clearInterval(tickTimer);
                     tickTimer = undefined;
                 }
+            };
+
+            // (re)arm the tick loop at the session's current cadence: one
+            // immediate tick to prove the event path end-to-end, then an
+            // interval at the effective speed. The test override, when set,
+            // pins the cadence regardless of the presenter speed.
+            const startTicking = (): void => {
+                stopTicking();
+                session.tickOnce();
+                const intervalMs =
+                    tickIntervalOverride ?? session.getTickIntervalMs();
+                tickTimer = setInterval(() => {
+                    session.tickOnce();
+                }, intervalMs);
             };
 
             socket.on("message", (data) => {
@@ -97,17 +112,15 @@ export function startHarnessServer(
                 // subscribe stream. An immediate tick proves the event path
                 // end-to-end without waiting a full interval.
                 // startRun begins/resumes a run; restartRun tears down the
-                // current sim and starts a fresh one on the pinned seed. Both
-                // (re)arm the tick loop identically.
+                // current sim and starts a fresh one on the pinned seed at the
+                // (possibly changed) speed. Both (re)arm the tick loop, reading
+                // the session's current cadence so a speed change applied on
+                // restart re-times the loop.
                 if (
                     message.method === "startRun" ||
                     message.method === "restartRun"
                 ) {
-                    stopTicking();
-                    session.tickOnce();
-                    tickTimer = setInterval(() => {
-                        session.tickOnce();
-                    }, tickIntervalMs);
+                    startTicking();
                 }
 
                 // stopping halts the loop; the final frame stays readable.

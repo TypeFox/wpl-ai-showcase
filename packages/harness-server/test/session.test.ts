@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { HarnessSession } from "../src/session.js";
+import {
+    DEFAULT_TICK_INTERVAL_MS,
+    HarnessSession,
+    MIN_TICK_INTERVAL_MS,
+} from "../src/session.js";
 import { DEFAULT_GRID_SIZE } from "../src/sim.js";
 import {
     RPC_METHOD_NOT_FOUND,
@@ -191,6 +195,53 @@ describe("HarnessSession scenario dials", () => {
         session.startRun();
         // starting a run never changes the workload; only reseed does.
         expect(session.getState().seed).toBe(seed);
+    });
+});
+
+describe("HarnessSession speed control", () => {
+    it("carries the default tick interval on state", () => {
+        const session = new HarnessSession();
+        const state = session.getState();
+        expect(state.tickIntervalMs).toBe(DEFAULT_TICK_INTERVAL_MS);
+        expect(session.getTickIntervalMs()).toBe(DEFAULT_TICK_INTERVAL_MS);
+    });
+
+    it("applies a new speed on the next restart, retaining it thereafter", () => {
+        const session = new HarnessSession();
+        session.startRun();
+        // a mid-run speed change does not disturb the running cadence.
+        session.setSpeed({ tickIntervalMs: 100 });
+        expect(session.getTickIntervalMs()).toBe(DEFAULT_TICK_INTERVAL_MS);
+
+        // restart bakes the pending speed in.
+        const restarted = session.restartRun();
+        expect(restarted.tickIntervalMs).toBe(100);
+        expect(session.getTickIntervalMs()).toBe(100);
+    });
+
+    it("reflects a speed change immediately while idle", () => {
+        const session = new HarnessSession();
+        const state = session.setSpeed({ tickIntervalMs: 500 });
+        expect(state.status).toBe("idle");
+        expect(state.tickIntervalMs).toBe(500);
+    });
+
+    it("floors the tick interval to the minimum", () => {
+        const session = new HarnessSession();
+        const state = session.setSpeed({ tickIntervalMs: 1 });
+        expect(state.tickIntervalMs).toBe(MIN_TICK_INTERVAL_MS);
+    });
+
+    it("dispatches setSpeed as a coarse verb", () => {
+        const session = new HarnessSession();
+        const response = session.dispatch({
+            id: "1",
+            method: "setSpeed",
+            params: { tickIntervalMs: 125 },
+        });
+        expect(response.error).toBeUndefined();
+        const state = response.result as HarnessState;
+        expect(state.tickIntervalMs).toBe(125);
     });
 });
 

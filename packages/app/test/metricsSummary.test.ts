@@ -17,6 +17,7 @@ const state = (over: Partial<HarnessState>): HarnessState => ({
         carryCapacity: 1,
         recomputePathAfterTicks: 8,
     },
+    tickIntervalMs: 250,
     tick: 0,
     grid: { width: 8, height: 8 },
     robots: [],

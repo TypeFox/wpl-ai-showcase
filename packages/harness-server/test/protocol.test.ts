@@ -51,6 +51,7 @@ describe("protocol encode/decode", () => {
                         carryCapacity: 1,
                         recomputePathAfterTicks: 8,
                     },
+                    tickIntervalMs: 250,
                     tick: 3,
                     grid: { width: 256, height: 256 },
                     robots: [

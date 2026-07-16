@@ -131,10 +131,21 @@ rule "idle top-up" when !isCarrying() and currentCharge() < 1.0 {
 
     match charger {
         none => {
-            // no free charger; just wait
+            // no free charger; yield to idle
+            yield
         }
         value(c: Target) => {
             goTo(c)
         }
+    }
+}
+
+default {
+    // stock or idle
+    if (pendingOrderCount() == 0) {
+        pickupIncomingDelivery()
+    } else {
+        // stop checking further on
+        done
     }
 }

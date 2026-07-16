@@ -20,6 +20,7 @@ export type RpcMethod =
     | "getState"
     | "subscribe"
     | "setScenario"
+    | "setSpeed"
     | "reseed";
 
 /**
@@ -66,6 +67,17 @@ export interface EffectiveScenario {
     readonly storageContainerCount: number;
     readonly carryCapacity: number;
     readonly recomputePathAfterTicks: number;
+}
+
+/**
+ * The presenter speed control (a harness *timing* concern, not a sim-model dial).
+ * `tickIntervalMs` is the wall-clock gap between ticks; a smaller value runs the
+ * sim faster. Like the scenario dials, a change takes effect on the next restart
+ * so an in-progress run's cadence — and its interpolation — is not disturbed.
+ */
+export interface SpeedConfig {
+    /** Wall-clock milliseconds between ticks. Smaller = faster. */
+    readonly tickIntervalMs?: number;
 }
 
 /** Run status: `running` when the tick loop is live, `stopped`/`idle` otherwise. */
@@ -166,6 +178,13 @@ export interface HarnessState {
     readonly seed: number;
     /** The scenario dials in effect for the current sim (presenter-tunable). */
     readonly scenario: EffectiveScenario;
+    /**
+     * The wall-clock tick interval in effect for the current run (presenter
+     * speed control). Carried on every snapshot so the renderer can time its
+     * interpolation to the same cadence the server is ticking at. Applied on the
+     * next restart, matching the scenario dials.
+     */
+    readonly tickIntervalMs: number;
     readonly tick: number;
     readonly grid: GridDims;
     readonly robots: readonly RobotState[];
@@ -245,6 +264,7 @@ const RPC_METHODS: ReadonlySet<string> = new Set<RpcMethod>([
     "getState",
     "subscribe",
     "setScenario",
+    "setSpeed",
     "reseed",
 ]);
 

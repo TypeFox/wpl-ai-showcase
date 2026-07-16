@@ -19,8 +19,23 @@ const STATUS_LABEL: Record<GpuStatus, string> = {
     error: "WebGPU initialization failed",
 };
 
-/** The wall-clock duration of one sim tick, matching the server tick interval. */
-const TICK_DURATION_MS = 250;
+/** Fallback tick duration (ms) before the first snapshot carries the real one. */
+const DEFAULT_TICK_DURATION_MS = 250;
+
+/**
+ * The presenter speed presets as tick-interval multipliers of the 1x baseline
+ * ({@link DEFAULT_TICK_DURATION_MS}). A smaller interval runs the sim faster, so
+ * a 2x label maps to half the interval. Applied on the next Restart.
+ */
+const SPEED_PRESETS: readonly {
+    readonly label: string;
+    readonly factor: number;
+}[] = [
+    { label: "0.5x", factor: 2 },
+    { label: "1x", factor: 1 },
+    { label: "2x", factor: 0.5 },
+    { label: "4x", factor: 0.25 },
+];
 
 /**
  * The 3D simulation view. Mounts a WebGPU canvas, drives the sim over the
@@ -40,6 +55,7 @@ export function SimView({ simRun }: { simRun: SimRun }): React.JSX.Element {
         restart,
         reseed,
         setScenario,
+        setSpeed,
     } = simRun;
 
     // keep the latest tick window in a ref so the animation loop reads it
@@ -90,8 +106,13 @@ export function SimView({ simRun }: { simRun: SimRun }): React.JSX.Element {
                     resizeCanvas(target);
                     const win = windowRef.current;
                     if (win !== undefined) {
-                        const t =
-                            (performance.now() - win.at) / TICK_DURATION_MS;
+                        // interpolate against the interval the CURRENT run is
+                        // ticking at (carried on the snapshot) so motion stays in
+                        // sync with the presenter speed, not a hardcoded cadence.
+                        const tickMs =
+                            win.current.tickIntervalMs ||
+                            DEFAULT_TICK_DURATION_MS;
+                        const t = (performance.now() - win.at) / tickMs;
                         const state = win.current;
                         const positions = interpolateRobots(
                             win.prev.robots,
@@ -167,6 +188,33 @@ export function SimView({ simRun }: { simRun: SimRun }): React.JSX.Element {
                 >
                     Restart
                 </button>
+                <label className="sim-speed" data-testid="sim-speed">
+                    <span className="sim-speed-label">Speed</span>
+                    <select
+                        className="sim-speed-select"
+                        data-testid="sim-speed-select"
+                        disabled={connection !== "connected"}
+                        value={selectedSpeedLabel(state?.tickIntervalMs)}
+                        onChange={(e) => {
+                            const preset = SPEED_PRESETS.find(
+                                (p) => p.label === e.target.value,
+                            );
+                            if (preset !== undefined) {
+                                setSpeed({
+                                    tickIntervalMs:
+                                        DEFAULT_TICK_DURATION_MS *
+                                        preset.factor,
+                                });
+                            }
+                        }}
+                    >
+                        {SPEED_PRESETS.map((preset) => (
+                            <option key={preset.label} value={preset.label}>
+                                {preset.label}
+                            </option>
+                        ))}
+                    </select>
+                </label>
             </div>
             {state !== undefined ? (
                 <PresenterControls
@@ -182,6 +230,23 @@ export function SimView({ simRun }: { simRun: SimRun }): React.JSX.Element {
             </div>
         </div>
     );
+}
+
+/**
+ * Map an effective tick interval back to the matching speed-preset label so the
+ * selector reflects the run's current speed. Falls back to 1x when the interval
+ * is unknown or matches no preset (e.g. a custom value set out-of-band).
+ */
+function selectedSpeedLabel(tickIntervalMs: number | undefined): string {
+    if (tickIntervalMs === undefined) {
+        return "1x";
+    }
+    for (const preset of SPEED_PRESETS) {
+        if (DEFAULT_TICK_DURATION_MS * preset.factor === tickIntervalMs) {
+            return preset.label;
+        }
+    }
+    return "1x";
 }
 
 /** Match the canvas backing-store size to its displayed size (DPR-aware). */

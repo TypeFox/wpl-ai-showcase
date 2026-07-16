@@ -7,6 +7,7 @@ import {
     type RpcRequest,
     type RpcResponse,
     type ScenarioConfig,
+    type SpeedConfig,
 } from "wpl-harness-server/protocol";
 
 // the ONE shared WebSocket client for the harness seam (ADR-0017). This exact
@@ -60,6 +61,11 @@ export interface HarnessClient {
      * presenter-only control — NOT part of the AI tool surface (ADR-0011).
      */
     setScenario(config: ScenarioConfig): Promise<HarnessState>;
+    /**
+     * Set the presenter speed (tick interval); takes effect on the next restart.
+     * A harness timing control — NOT part of the AI tool surface (ADR-0011).
+     */
+    setSpeed(config: SpeedConfig): Promise<HarnessState>;
     /**
      * Re-roll the pinned seed to generate a fresh workload (ADR-0011). This is
      * the human presenter's control; the AI never calls it.
@@ -188,6 +194,7 @@ export function createHarnessClient(
         restartRun: () => call("restartRun"),
         getState: () => call("getState"),
         setScenario: (config) => call("setScenario", config),
+        setSpeed: (config) => call("setSpeed", config),
         reseed: () => call("reseed"),
         subscribe: (onEvent) => {
             eventListeners.add(onEvent);
