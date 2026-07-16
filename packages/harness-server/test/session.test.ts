@@ -55,6 +55,34 @@ describe("HarnessSession.dispatch", () => {
         expect(state.tick).toBe(2);
     });
 
+    it("restarts a paused run on a fresh run id from the pinned seed", () => {
+        const session = new HarnessSession();
+        session.startRun();
+        session.tickOnce();
+        session.tickOnce();
+        session.stopRun();
+
+        const response = session.dispatch({ id: "1", method: "restartRun" });
+        const state = response.result as HarnessState;
+        // running again, fresh run id, and the sim is rebuilt (tick reset to 0).
+        expect(state.status).toBe("running");
+        expect(state.runId).toBe("run-2");
+        expect(state.tick).toBe(0);
+    });
+
+    it("restart retains presenter scenario dials rather than resetting them", () => {
+        const session = new HarnessSession();
+        session.setScenario({ robotCount: 4, orderCount: 5 });
+        session.startRun();
+        session.tickOnce();
+
+        const state = session.restartRun();
+        // dials the presenter set stay in effect across the restart.
+        expect(state.robots).toHaveLength(4);
+        expect(state.orders).toHaveLength(5);
+        expect(state.scenario.robotCount).toBe(4);
+    });
+
     it("acknowledges subscribe with the current state", () => {
         const session = new HarnessSession();
         const response = session.dispatch({ id: "1", method: "subscribe" });

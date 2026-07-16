@@ -28,6 +28,11 @@ export interface SimRun {
     start(): void;
     stop(): void;
     /**
+     * Restart the run from the pinned seed, retaining the presenter scenario
+     * dials (not a reset to defaults). Immediately resumes running.
+     */
+    restart(): void;
+    /**
      * Re-roll the pinned workload seed (ADR-0011). Presenter-only — the AI tool
      * surface never reaches this seam.
      */
@@ -90,6 +95,12 @@ export function useSimRun(): SimRun {
         },
         stop: () => {
             void clientRef.current?.stopRun().then((next) => {
+                setRunning(next.status === "running");
+                setState(next);
+            });
+        },
+        restart: () => {
+            void clientRef.current?.restartRun().then((next) => {
                 setRunning(next.status === "running");
                 setState(next);
             });

@@ -96,7 +96,13 @@ export function startHarnessServer(
                 // the discrete model one tick and emits the new state on the
                 // subscribe stream. An immediate tick proves the event path
                 // end-to-end without waiting a full interval.
-                if (message.method === "startRun") {
+                // startRun begins/resumes a run; restartRun tears down the
+                // current sim and starts a fresh one on the pinned seed. Both
+                // (re)arm the tick loop identically.
+                if (
+                    message.method === "startRun" ||
+                    message.method === "restartRun"
+                ) {
                     stopTicking();
                     session.tickOnce();
                     tickTimer = setInterval(() => {

@@ -37,6 +37,7 @@ export function SimView({ simRun }: { simRun: SimRun }): React.JSX.Element {
         state,
         start,
         stop,
+        restart,
         reseed,
         setScenario,
     } = simRun;
@@ -156,6 +157,15 @@ export function SimView({ simRun }: { simRun: SimRun }): React.JSX.Element {
                     onClick={running ? stop : start}
                 >
                     {running ? "Pause" : "Run"}
+                </button>
+                <button
+                    type="button"
+                    className="sim-run-button"
+                    data-testid="sim-restart-button"
+                    disabled={connection !== "connected"}
+                    onClick={restart}
+                >
+                    Restart
                 </button>
             </div>
             {state !== undefined ? (

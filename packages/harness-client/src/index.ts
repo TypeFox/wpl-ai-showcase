@@ -48,6 +48,12 @@ export interface HarnessClient {
     readonly status: ConnectionStatus;
     startRun(): Promise<HarnessState>;
     stopRun(): Promise<HarnessState>;
+    /**
+     * Discard the current run and immediately begin a fresh one on the pinned
+     * seed, retaining the presenter scenario dials. A presenter control — the AI
+     * tool surface never reaches this seam (ADR-0017).
+     */
+    restartRun(): Promise<HarnessState>;
     getState(): Promise<HarnessState>;
     /**
      * Update the presenter scenario dials (takes effect on the next start). A
@@ -179,6 +185,7 @@ export function createHarnessClient(
         },
         startRun: () => call("startRun"),
         stopRun: () => call("stopRun"),
+        restartRun: () => call("restartRun"),
         getState: () => call("getState"),
         setScenario: (config) => call("setScenario", config),
         reseed: () => call("reseed"),

@@ -89,6 +89,25 @@ export class HarnessSession {
     }
 
     /**
+     * Restart the run: discard the current sim frame and immediately begin a
+     * fresh run on the PINNED seed (ADR-0011), minting a new run id. The
+     * presenter scenario dials are RETAINED across a restart — this is a
+     * controlled replay with the current configuration, not a reset back to
+     * defaults, so dial edits the presenter made stay in effect. Distinct from
+     * {@link stopRun} (pause + resume) and {@link resetToIdle} (return to idle
+     * without starting).
+     *
+     * @returns the state snapshot after restarting (running, fresh run id)
+     */
+    restartRun(): HarnessState {
+        this.runCounter += 1;
+        this.runId = `run-${this.runCounter}`;
+        this.sim = new GridSim({ seed: this.seed, ...this.scenario });
+        this.status = "running";
+        return this.getState();
+    }
+
+    /**
      * Return the session to idle, discarding the current sim frame so the next
      * {@link startRun} mints a fresh sim on the pinned seed. This is the
      * presenter's "restart for a controlled before/after" path — distinct from
@@ -211,6 +230,8 @@ export class HarnessSession {
                 return { id: request.id, result: this.startRun() };
             case "stopRun":
                 return { id: request.id, result: this.stopRun() };
+            case "restartRun":
+                return { id: request.id, result: this.restartRun() };
             case "setScenario":
                 return {
                     id: request.id,
