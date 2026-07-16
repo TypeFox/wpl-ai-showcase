@@ -9,7 +9,10 @@
     "main": "./out/main/index.js",
     "scripts": {
         "clean": "npm run clean --workspaces",
-        "build": "tsc -b tsconfig.build.json && npm run build --workspaces",
+        "build": "npm run build:all",
+        "build:all": "tsc -b tsconfig.build.json",
+        "build:core": "npm run build --workspace=wpl-language --workspace=wpl-cli --workspace=wpl-language-extension --workspace=wpl-harness-client --workspace=wpl-harness-server",
+        "build:app": "npm run build --workspace=wpl-app",
         "start": "npm run dev --workspace=wpl-app",
         "lint": "oxlint",
         "format": "biome format .",

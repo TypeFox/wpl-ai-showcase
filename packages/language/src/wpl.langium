@@ -1,8 +1,18 @@
 grammar Wpl
 
 entry Policy:
-    rules+=Rule*;
-    // (persons+=Person | greetings+=Greeting)*;
+    // library / declarations files
+    (
+        isLibrary?='@Library'
+        (
+            funcDecls+=FunctionDecl |
+            typeDecls+=PrimitiveTypeDecl
+        )*
+    ) |
+    // regular rules file
+    (
+        rules+=Rule
+    )*;
 
 /**
  * Policy rule, named policy with 
@@ -34,8 +44,6 @@ ElseIf:
     'elseif' '(' cond=Expr ')' Block (elseif=ElseIf)? |
     'else' Block;
 
-type TypeName = 'number' | 'bool' | 'Target' | ''
-
 /**
  * Let decl w/ static type annotation (fixed type sets)
  */
@@ -53,19 +61,25 @@ TypeAnnotation:
  * Base types, encoded as terms
  */
 PrimitiveType:
-    typeName=PrimitiveTypeName;
+    typeDecl=[PrimitiveTypeDecl];
+
+/**
+ * Primitive type declaration
+ */
+PrimitiveTypeDecl:
+    'type' name=ID;
 
 /**
  * Maybe type, whose basis is a primitive type
  */
 MaybeType:
-    'Maybe' '<' typeName=PrimitiveTypeName '>';
+    'Maybe' '<' typeDecl=[PrimitiveTypeDecl] '>';
 
 /**
  * Fixed function calling
  */
 Call:
-    call=FunctionName '(' args+=Arg (',' args+=Arg)? ')';
+    call=[FunctionDecl] '(' (args+=Arg (',' args+=Arg)*)? ')';
 
 /**
  * Regular function args
@@ -81,9 +95,16 @@ Arg:
  */
 Match:
     'match' expr=Expr '{'
-        (none='none' ':' Block)?
-        ((value='value' '(' name=ID ')') ':' Block)?
+        (none='none' '=>' Block)?
+        ((value='value' '(' param=ParamDecl ')' ) '=>' Block)?
     '}';
+
+/**
+ * Referenceable parameter that we can work with
+ * Has an explicitly declared type name as well
+ */
+ParamDecl:
+    name=ID ':' typeName=TypeAnnotation;
 
 /**
  * Expr sub-tree
@@ -94,85 +115,59 @@ infix BinExpr on PrimaryExpr:
     right assoc '^'
     > '*' | '/'
     > '+' | '-'
-    > '==' | '!=' | '>=' | '<=' | '<' | '>';
+    > '==' | '!=' | '>=' | '<=' | '<' | '>' | 'and' | 'or';
 
 PrimaryExpr infers Expr:
     '(' expr=Expr ')' |
+    UnaryExpr |
     LiteralNum |
     LiteralBool |
-    LiteralCall;
+    Call |
+    Ref;
 
+/**
+ * Unary expressions, such as '!' and '-'
+ */
+UnaryExpr:
+    {infer NegationExpr} '!' expr=Expr |
+    {infer NegativeExpr} '-' expr=Expr; 
+
+/**
+ * Literal nums
+ * 1.2, 32, 54.23, etc.
+ */
 LiteralNum:
     num=NUM;
 
+/**
+ * true/false
+ */
 LiteralBool:
     bool=BOOL;
 
-LiteralCall:
-    call=Call;
-
-/*
-Base types: Boolean / Target / Item / Maybe<T> where T = Boolean / Target / Item only
-
-rule survive:                                                                                 
-    when battery < 20%                                                                          
-    then match nearestFreeCharger() {                                                           
-    none:     { wait() }                                                                      
-    value(c): { goTo(c); charge() }                                                           
-    }                                                                                           
-default: goTo(dock) 
-*/
+/**
+ * A referenceable node
+ */
+type Referenceable = LetDecl | ParamDecl;
 
 /**
- * Reserved function names
+ * Ref to a var or param
  */
-terminal FunctionName returns string:
-    'goTo' |
-    'nearestCharger' |
-    'nearestFreeCharger' |
-    'nearestExpiringOrder' |
-    'nearestOrder' |
-    'nearestItem' |
-    'itemLocation' |
-    'distanceTo' |
-    'wait' |
-    'path' |
-    'freeChargerCount' |
-    'pendingOrderCount' |
-    'claim'  ;
-    // TODO any others we're missing
+Ref:
+    ref=[Referenceable:ID];
+
 
 /**
- * Valid primitive type names, reserved
+ * Function declaration, no body
  */
-terminal PrimitiveTypeName returns string: 'Number' | 'Bool' | 'Target' | 'Item';
+FunctionDecl:
+    'fn' name=ID '(' (params+=ParamDecl (',' params+=ParamDecl)*)? ')' ':' returnType=TypeAnnotation;
 
 terminal BOOL returns boolean: 'true' | 'false';
 hidden terminal WS: /\s+/;
 terminal ID: /[_a-zA-Z][\w_]*/;
-terminal NUM returns number: /[0-9]+|[0-9]*\.[0-9]+/;
+terminal NUM returns number: /\d*\.\d+|\d+/;
 terminal STRING: /"(\\.|[^"\\])*"|'(\\.|[^'\\])*'/;
 
 hidden terminal ML_COMMENT: /\/\*[\s\S]*?\*\//;
 hidden terminal SL_COMMENT: /\/\/[^\n\r]*/;
-
-
-// Policy language outlined below...
-// TODO put it in place here instead of the hello world one.
-// grammar Policy
-
-// // stub grammar for the warehouse policy DSL. The real per-robot rule language
-// // (guards, if/else, let, match/Maybe, the function/action catalog) lands in a
-// // later slice — for now this establishes the Langium generator seam so the
-// // build wires text -> parser -> AST end to end.
-// entry Model:
-//     rules+=Rule*;
-
-// Rule:
-//     'rule' name=ID ':';
-
-// hidden terminal WS: /\s+/;
-// terminal ID: /[_a-zA-Z][\w_]*/;
-
-// hidden terminal ML_COMMENT: /\/\*[\s\S]*?\*\//;
-// hidden terminal SL_COMMENT: /\/\/[^\n\r]*/;

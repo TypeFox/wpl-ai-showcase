@@ -10,7 +10,7 @@
             },
             "caseInsensitive": true,
             "chevrotainParserConfig": {
-                "maxLookahead": 1
+                "maxLookahead": 2
             }
         }
     ],
