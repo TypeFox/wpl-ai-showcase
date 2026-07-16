@@ -1,5 +1,5 @@
-import type { ValidationAcceptor, ValidationChecks } from "langium";
-import type { Policy, WplAstType } from "./generated/ast.js";
+import { AstUtils, type ValidationAcceptor, type ValidationChecks } from "langium";
+import { isStmt, isYield, type DefaultRule, type Policy, type WplAstType } from "./generated/ast.js";
 import type { WplServices } from "./wpl-module.js";
 
 /**
@@ -10,6 +10,7 @@ export function registerValidationChecks(services: WplServices) {
     const validator = services.validation.WplValidator;
     const checks: ValidationChecks<WplAstType> = {
         Policy: validator.checkPolicy,
+        DefaultRule: validator.checkDefaultRule
     };
     registry.register(checks, validator);
 }
@@ -66,5 +67,20 @@ export class WplValidator {
         }
 
         // TODO ensure that policies don't have conditions that overlap (i.e. more than one rule that matches the same condition)
+    }
+
+    checkDefaultRule(rule: DefaultRule, accept: ValidationAcceptor): void {
+        const nodes = AstUtils.streamAllContents(rule);
+        for (const node of nodes) {
+            if (isStmt(node) && isYield(node)) {
+                accept(
+                    "error",
+                    "Cannot yield in the default rule!",
+                    {
+                        node,
+                    },
+                );
+            }
+        }
     }
 }
