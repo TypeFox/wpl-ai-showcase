@@ -1,6 +1,7 @@
 import { AstUtils, type ValidationAcceptor, type ValidationChecks } from "langium";
-import { isStmt, isYield, type DefaultRule, type Policy, type WplAstType } from "./generated/ast.js";
+import { isStmt, isYield, LetDecl, type DefaultRule, type Policy, type WplAstType } from "./generated/ast.js";
 import type { WplServices } from "./wpl-module.js";
+import { isFail, typecheck } from "./wpl-typechecker.js";
 
 /**
  * Register custom validation checks.
@@ -9,6 +10,7 @@ export function registerValidationChecks(services: WplServices) {
     const registry = services.validation.ValidationRegistry;
     const validator = services.validation.WplValidator;
     const checks: ValidationChecks<WplAstType> = {
+        LetDecl: validator.checkLetDecl,
         Policy: validator.checkPolicy,
         DefaultRule: validator.checkDefaultRule
     };
@@ -67,6 +69,19 @@ export class WplValidator {
         }
 
         // TODO ensure that policies don't have conditions that overlap (i.e. more than one rule that matches the same condition)
+    }
+
+    checkLetDecl(ld: LetDecl, accept: ValidationAcceptor): void {
+        const result = typecheck(ld);
+        if (isFail(result)) {
+            accept(
+                "error",
+                "TC LetDecl: " + result.error,
+                {
+                    node: result.node
+                }
+            );
+        }
     }
 
     checkDefaultRule(rule: DefaultRule, accept: ValidationAcceptor): void {

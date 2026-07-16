@@ -28,6 +28,10 @@ describe("Linking tests", () => {
     test("linking of rules", async () => {
         document = await parse(`
             rule "Langium" when true {}
+
+            default {
+                done // noop
+            }
         `);
 
         expect(

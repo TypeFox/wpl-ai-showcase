@@ -21,6 +21,10 @@ describe("Parsing tests", () => {
     test("parse simple Model", async () => {
         document = await parse(`
             rule "Langium" when true {}
+
+            default {
+                done // noop
+            }
         `);
 
         // check for absence of parser errors the classic way:

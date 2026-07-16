@@ -151,7 +151,6 @@ default {
         pickupIncomingDelivery()
     } else {
         // stop checking further on
-        yield
         done
     }
 }
