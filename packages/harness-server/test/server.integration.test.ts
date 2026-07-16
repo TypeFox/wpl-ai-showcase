@@ -110,4 +110,47 @@ describe("harness server integration", () => {
             socket.close();
         }
     });
+
+    it("applies setSpeed live: the running loop keeps ticking at the new cadence", async () => {
+        // a fast tick override keeps the test quick; the presenter speed still
+        // flows onto the snapshot and the loop stays live after the re-arm.
+        server = await startHarnessServer({ port: 0, tickIntervalMs: 5 });
+        const socket = await connect(server.port);
+
+        try {
+            await request(socket, { id: "1", method: "subscribe" });
+            await request(socket, { id: "2", method: "startRun" });
+
+            // change speed mid-run; the response carries the new interval.
+            const changed = await request(socket, {
+                id: "3",
+                method: "setSpeed",
+                params: { tickIntervalMs: 100 },
+            });
+            const changedState = changed.result as HarnessState;
+            expect(changedState.status).toBe("running");
+            expect(changedState.tickIntervalMs).toBe(100);
+
+            // the loop is still live: a tick event arrives after the re-arm and
+            // carries the new interval on its snapshot.
+            const tickAfter = await new Promise<HarnessState>((resolve) => {
+                const onMessage = (data: Buffer): void => {
+                    const decoded = decode(data.toString());
+                    if (
+                        decoded.ok &&
+                        "method" in decoded.message &&
+                        decoded.message.method === "event"
+                    ) {
+                        socket.off("message", onMessage);
+                        resolve(decoded.message.params.state);
+                    }
+                };
+                socket.on("message", onMessage);
+            });
+            expect(tickAfter.status).toBe("running");
+            expect(tickAfter.tickIntervalMs).toBe(100);
+        } finally {
+            socket.close();
+        }
+    });
 });

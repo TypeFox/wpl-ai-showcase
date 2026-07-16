@@ -25,7 +25,8 @@ const DEFAULT_TICK_DURATION_MS = 250;
 /**
  * The presenter speed presets as tick-interval multipliers of the 1x baseline
  * ({@link DEFAULT_TICK_DURATION_MS}). A smaller interval runs the sim faster, so
- * a 2x label maps to half the interval. Applied on the next Restart.
+ * a 2x label maps to half the interval. Applied live — the running sim changes
+ * pace immediately, no restart needed.
  */
 const SPEED_PRESETS: readonly {
     readonly label: string;

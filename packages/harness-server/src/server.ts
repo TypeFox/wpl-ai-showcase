@@ -62,13 +62,16 @@ export function startHarnessServer(
                 }
             };
 
-            // (re)arm the tick loop at the session's current cadence: one
-            // immediate tick to prove the event path end-to-end, then an
-            // interval at the effective speed. The test override, when set,
-            // pins the cadence regardless of the presenter speed.
-            const startTicking = (): void => {
+            // (re)arm the tick loop at the session's current cadence. On a fresh
+            // start (`immediate`) one tick fires right away to prove the event
+            // path end-to-end; a live speed re-arm passes `immediate=false` so
+            // rescheduling the interval never advances the sim an extra tick.
+            // The test override, when set, pins the cadence regardless of speed.
+            const startTicking = (immediate: boolean): void => {
                 stopTicking();
-                session.tickOnce();
+                if (immediate) {
+                    session.tickOnce();
+                }
                 const intervalMs =
                     tickIntervalOverride ?? session.getTickIntervalMs();
                 tickTimer = setInterval(() => {
@@ -107,20 +110,24 @@ export function startHarnessServer(
 
                 socket.send(encode(session.dispatch(message)));
 
-                // starting a run kicks off the sim tick loop: each fire advances
-                // the discrete model one tick and emits the new state on the
-                // subscribe stream. An immediate tick proves the event path
-                // end-to-end without waiting a full interval.
-                // startRun begins/resumes a run; restartRun tears down the
-                // current sim and starts a fresh one on the pinned seed at the
-                // (possibly changed) speed. Both (re)arm the tick loop, reading
-                // the session's current cadence so a speed change applied on
-                // restart re-times the loop.
+                // startRun begins/resumes a run and restartRun tears down the
+                // current sim to start a fresh one; both (re)arm the tick loop,
+                // reading the session's current cadence. An immediate tick in
+                // startTicking proves the event path end-to-end without waiting
+                // a full interval.
                 if (
                     message.method === "startRun" ||
                     message.method === "restartRun"
                 ) {
-                    startTicking();
+                    startTicking(true);
+                }
+
+                // setSpeed is a LIVE control: if a run is currently ticking,
+                // re-arm the timer at the new cadence so the sim changes pace
+                // immediately. Re-arm without an extra tick; when idle/paused
+                // there is no timer to re-arm — the interval applies on start.
+                if (message.method === "setSpeed" && tickTimer !== undefined) {
+                    startTicking(false);
                 }
 
                 // stopping halts the loop; the final frame stays readable.

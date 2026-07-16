@@ -206,17 +206,22 @@ describe("HarnessSession speed control", () => {
         expect(session.getTickIntervalMs()).toBe(DEFAULT_TICK_INTERVAL_MS);
     });
 
-    it("applies a new speed on the next restart, retaining it thereafter", () => {
+    it("applies a speed change live, mid-run, without a restart", () => {
         const session = new HarnessSession();
         session.startRun();
-        // a mid-run speed change does not disturb the running cadence.
-        session.setSpeed({ tickIntervalMs: 100 });
-        expect(session.getTickIntervalMs()).toBe(DEFAULT_TICK_INTERVAL_MS);
+        // a mid-run speed change takes effect immediately.
+        const changed = session.setSpeed({ tickIntervalMs: 100 });
+        expect(changed.status).toBe("running");
+        expect(changed.tickIntervalMs).toBe(100);
+        expect(session.getTickIntervalMs()).toBe(100);
+    });
 
-        // restart bakes the pending speed in.
+    it("retains the live speed across a restart", () => {
+        const session = new HarnessSession();
+        session.startRun();
+        session.setSpeed({ tickIntervalMs: 100 });
         const restarted = session.restartRun();
         expect(restarted.tickIntervalMs).toBe(100);
-        expect(session.getTickIntervalMs()).toBe(100);
     });
 
     it("reflects a speed change immediately while idle", () => {

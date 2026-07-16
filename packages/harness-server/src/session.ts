@@ -40,17 +40,13 @@ export class HarnessSession {
     /** The presenter-tunable scenario dials, applied on the next start from idle. */
     private scenario: ScenarioConfig = {};
     /**
-     * The presenter-selected tick interval (ms). This is the PENDING value; like
-     * the scenario dials it is baked into {@link effectiveTickIntervalMs} on the
-     * next start/restart so an in-progress run's cadence is not disturbed.
+     * The presenter-selected tick interval (ms) — a LIVE control. Changing it
+     * takes effect immediately: the snapshot reflects the new value at once and
+     * the server re-times its running loop to match, so the sim visibly speeds
+     * up or slows down mid-run without a restart. The renderer interpolates to
+     * this value each frame so motion stays in sync with the new cadence.
      */
     private tickIntervalMs = DEFAULT_TICK_INTERVAL_MS;
-    /**
-     * The tick interval the current run is actually using. The server times its
-     * loop from this and the renderer interpolates to it, so both stay in sync
-     * even while a not-yet-applied speed edit sits in {@link tickIntervalMs}.
-     */
-    private effectiveTickIntervalMs = DEFAULT_TICK_INTERVAL_MS;
     private sim = new GridSim({ seed: this.seed });
     private readonly listeners = new Set<EventListener>();
 
@@ -61,7 +57,7 @@ export class HarnessSession {
             status: this.status,
             seed: this.seed,
             scenario: this.sim.scenarioConfig(),
-            tickIntervalMs: this.effectiveTickIntervalMs,
+            tickIntervalMs: this.tickIntervalMs,
             tick: frame.tick,
             grid: frame.grid,
             robots: frame.robots,
@@ -87,12 +83,12 @@ export class HarnessSession {
     }
 
     /**
-     * @returns the wall-clock tick interval (ms) the current run is using. The
-     * server reads this to time its tick loop, so a restart at a new speed
-     * re-arms the timer at the freshly applied cadence.
+     * @returns the wall-clock tick interval (ms) the run is using. The server
+     * reads this to time its tick loop and re-reads it after a {@link setSpeed}
+     * so a live speed change re-arms the timer at the new cadence.
      */
     getTickIntervalMs(): number {
-        return this.effectiveTickIntervalMs;
+        return this.tickIntervalMs;
     }
 
     /**
@@ -112,9 +108,6 @@ export class HarnessSession {
             this.runCounter += 1;
             this.runId = `run-${this.runCounter}`;
             this.sim = new GridSim({ seed: this.seed, ...this.scenario });
-            // bake the pending speed into this fresh run; resuming a paused run
-            // (the else path) keeps its cadence untouched.
-            this.effectiveTickIntervalMs = this.tickIntervalMs;
         }
         this.status = "running";
         return this.getState();
@@ -135,8 +128,6 @@ export class HarnessSession {
         this.runCounter += 1;
         this.runId = `run-${this.runCounter}`;
         this.sim = new GridSim({ seed: this.seed, ...this.scenario });
-        // apply the pending speed so a restart is how a new speed takes effect.
-        this.effectiveTickIntervalMs = this.tickIntervalMs;
         this.status = "running";
         return this.getState();
     }
@@ -155,7 +146,6 @@ export class HarnessSession {
         this.status = "idle";
         this.runId = undefined;
         this.sim = new GridSim({ seed: this.seed, ...this.scenario });
-        this.effectiveTickIntervalMs = this.tickIntervalMs;
         return this.getState();
     }
 
@@ -177,12 +167,13 @@ export class HarnessSession {
     }
 
     /**
-     * Set the presenter speed (tick interval, ms). A harness *timing* control,
-     * not a sim-model dial: it changes how fast the wall clock advances the sim,
-     * never the workload. Like the scenario dials it takes effect on the next
-     * restart, so the presenter changes speed and restarts to see it — an
-     * in-progress run's cadence (and its interpolation) is left undisturbed.
-     * The requested interval is floored to {@link MIN_TICK_INTERVAL_MS}.
+     * Set the presenter speed (tick interval, ms) — a LIVE harness *timing*
+     * control, not a sim-model dial: it changes how fast the wall clock advances
+     * the sim, never the workload. Unlike the scenario dials it takes effect
+     * immediately, in any state: the next snapshot carries the new interval and
+     * the server re-arms its running loop to match (see server.ts), so the sim
+     * visibly changes pace mid-run. The requested interval is floored to
+     * {@link MIN_TICK_INTERVAL_MS}.
      *
      * @param config the speed dial to change (unspecified keeps the value)
      * @returns the state snapshot after updating
@@ -193,11 +184,6 @@ export class HarnessSession {
                 MIN_TICK_INTERVAL_MS,
                 config.tickIntervalMs,
             );
-        }
-        // reflect the new speed immediately on the idle snapshot (there is no
-        // in-progress run to disturb), mirroring setScenario's idle behavior.
-        if (this.status === "idle") {
-            this.effectiveTickIntervalMs = this.tickIntervalMs;
         }
         return this.getState();
     }
