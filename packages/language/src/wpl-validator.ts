@@ -25,6 +25,17 @@ export class WplValidator {
      */
     checkPolicy(policy: Policy, accept: ValidationAcceptor): void {
         const rules = policy.rules;
+
+        if (!policy.isLibrary && rules.length === 0) {
+            accept(
+                "warning",
+                "A policy should have at least one rule in it.",
+                {
+                    node: policy
+                }
+            )
+        }
+
         const ruleDescrips: Set<string> = new Set<string>();
         for (const rule of rules) {
             if (ruleDescrips.has(rule.description)) {
