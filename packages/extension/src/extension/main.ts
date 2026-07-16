@@ -5,6 +5,7 @@ import type {
 import type * as vscode from "vscode";
 import * as path from "node:path";
 import { LanguageClient, TransportKind } from "vscode-languageclient/node";
+import { WPLBuiltinFSProvider } from "./builtin-file-provider.js";
 
 let client: LanguageClient;
 
@@ -12,6 +13,7 @@ let client: LanguageClient;
 export async function activate(
     context: vscode.ExtensionContext,
 ): Promise<void> {
+    WPLBuiltinFSProvider.register(context);
     client = await startLanguageClient(context);
 }
 

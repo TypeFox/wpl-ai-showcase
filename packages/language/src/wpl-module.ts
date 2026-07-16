@@ -6,12 +6,14 @@ import {
     type LangiumServices,
     type LangiumSharedServices,
     type PartialLangiumServices,
+    type PartialLangiumSharedServices,
 } from "langium/lsp";
 import {
     WplGeneratedModule,
     WplGeneratedSharedModule,
 } from "./generated/module.js";
 import { WplValidator, registerValidationChecks } from "./wpl-validator.js";
+import { WPLWorkspaceManager } from "./wpl-workspace-manager.js";
 
 /**
  * Declaration of custom services - add your own service classes here.
@@ -42,6 +44,12 @@ export const WplModule: Module<
     },
 };
 
+export const WplSharedModule: Module<LangiumSharedServices, PartialLangiumSharedServices> = {
+    workspace: {
+        WorkspaceManager: (services) => new WPLWorkspaceManager(services),
+    }
+};
+
 /**
  * Create the full set of services required by Langium.
  *
@@ -64,6 +72,7 @@ export function createWplServices(context: DefaultSharedModuleContext): {
     const shared = inject(
         createDefaultSharedModule(context),
         WplGeneratedSharedModule,
+        WplSharedModule
     );
     const Wpl = inject(
         createDefaultModule({ shared }),

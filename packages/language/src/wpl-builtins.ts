@@ -1,0 +1,192 @@
+/**
+ * Built-in Library for WPL functionality
+ */
+
+/**
+ * The built-in WPL standard library, expressed as a WPL `@Library` document.
+ *
+ * Every function the runtime exposes to a policy is declared here as an `fn`
+ * signature so the language services can link `Call` nodes against a real
+ * declaration and type-check their arguments and results. Each declaration
+ * carries a JSDoc block so editors can surface the description on hover /
+ * completion. The bodies live in the harness/sim — these are declarations only.
+ */
+export const builtins = `@Library
+
+/**
+ * Numeric type
+ */
+type Number
+
+/**
+ * Regular boolean
+ */
+type Bool
+
+/**
+ * Specifies a pathable target
+ */
+type Target
+
+/**
+ * Item we can pickup, deliver, or store
+ */
+type Item
+
+/**
+ * Order we can fulfill
+ */
+type Order
+
+/**
+ * No value
+ */
+type Void
+
+/**
+ * Moves the robot towards the target, auto-pathing there over subsequent ticks.
+ * @param t the target location to move to
+ */
+fn goTo(t: Target): Void
+
+/**
+ * Manhattan distance from our current location to the given target.
+ * @param t the target to measure to
+ * @returns the number of tiles between us and the target
+ */
+fn distanceTo(t: Target): Number
+
+/**
+ * The target of our current location.
+ * @returns where the robot currently is
+ */
+fn location(): Target
+
+/**
+ * The nearest charger, occupied or not.
+ * @returns the nearest charger, or none if there are no chargers
+ */
+fn nearestCharger(): Maybe<Target>
+
+/**
+ * The nearest charger that is currently free.
+ * @returns the nearest unoccupied charger, or none if all are taken
+ */
+fn nearestFreeCharger(): Maybe<Target>
+
+/**
+ * How many chargers are currently free.
+ * @returns the count of unoccupied chargers
+ */
+fn freeChargerCount(): Number
+
+/**
+ * The robot's current charge level, from 0.0 (empty) to 1.0 (full).
+ * @returns the current charge fraction
+ */
+fn currentCharge(): Number
+
+/**
+ * Whether we charged last tick.
+ * @returns true if the robot was charging on the previous tick
+ */
+fn isCharging(): Bool
+
+/**
+ * Charges this tick. Only has an effect when the robot is sitting on a charger.
+ */
+fn charge(): Void
+
+/**
+ * An order to consider claiming (oldest first by default).
+ * @returns the oldest pending order, or none if there are no pending orders
+ */
+fn getOrder(): Maybe<Order>
+
+/**
+ * The newest pending order (the opposite selection from \`getOrder\`).
+ * @returns the newest pending order, or none if there are no pending orders
+ */
+fn getNewestOrder(): Maybe<Order>
+
+/**
+ * How many orders are currently pending.
+ * @returns the count of unclaimed, pending orders
+ */
+fn pendingOrderCount(): Number
+
+/**
+ * Claims an order so that no other bot can resolve it.
+ * @param o the order to claim
+ */
+fn claimOrder(o: Order): Void
+
+/**
+ * Whether we currently hold a claimed order.
+ * @returns true if the robot has claimed an order
+ */
+fn hasOrder(): Bool
+
+/**
+ * The order we've currently claimed, if any.
+ * @returns the currently claimed order, or none if we haven't claimed one
+ */
+fn currentOrder(): Maybe<Order>
+
+/**
+ * Releases our currently claimed order, e.g. when it cannot be fulfilled
+ * because there are no items available to deliver.
+ */
+fn unclaimOrder(): Void
+
+/**
+ * The nearest item that satisfies our currently claimed order, so we can go
+ * retrieve it for pickup and later delivery.
+ * @returns the nearest matching item, or none if none are available
+ */
+fn nearestItemForOrder(): Maybe<Item>
+
+/**
+ * The target location of the given item.
+ * @param i the item to locate
+ * @returns the item's location, or none if it can't be located
+ */
+fn itemLocation(i: Item): Maybe<Target>
+
+/**
+ * Whether we're carrying an item right now.
+ * @returns true if the robot currently holds an item
+ */
+fn isCarrying(): Bool
+
+/**
+ * Paths to and picks up a nearby incoming delivery, giving us an item once we
+ * arrive (assuming one is available).
+ */
+fn pickupIncomingDelivery(): Void
+
+/**
+ * The nearest free storage point we can drop an item off at.
+ * @returns the nearest open storage slot, or none if storage is full
+ */
+fn nearestFreeStorageSlot(): Maybe<Target>
+
+/**
+ * Stores the item we're carrying at the given storage target, pathing there
+ * first and dropping the item off on arrival.
+ * @param t the storage target to store the item at
+ */
+fn storeTo(t: Target): Void
+
+/**
+ * The nearest outgoing delivery point we can drop things off at.
+ * @returns the nearest outgoing delivery pad, or none if there are none
+ */
+fn nearestOutgoingDeliveryPoint(): Maybe<Target>
+
+/**
+ * Delivers to a delivery pad, pathing there first and dropping off on arrival.
+ * @param t the delivery pad to deliver to
+ */
+fn deliverTo(t: Target): Void
+`;
