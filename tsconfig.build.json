@@ -1,9 +1,9 @@
 {
+    "compilerOptions": {
+        "composite": true
+    },
     "files": [],
     "references": [
-        {
-            "path": "./packages/app/tsconfig.json"
-        },
         {
             "path": "./packages/language/tsconfig.src.json"
         },
@@ -27,6 +27,9 @@
         },
         {
             "path": "./packages/harness-client/tsconfig.test.json"
+        },
+        {
+            "path": "./packages/app/tsconfig.json"
         }
     ]
 }
