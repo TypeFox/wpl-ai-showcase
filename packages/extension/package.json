@@ -1,5 +1,5 @@
 {
-    "name": "vscode-warehouse-policy-language",
+    "name": "wpl-language-extension",
     "description": "The extension specific package",
     "version": "0.0.1",
     "displayName": "warehouse-policy-language",
