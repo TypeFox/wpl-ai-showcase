@@ -88,9 +88,11 @@ rule "fetch item for order" when hasOrder() and !isCarrying() {
                 none => {
                     // we know the item but can't locate it; drop the order
                     unclaimOrder()
+                    yield
                 }
                 value(loc: Target) => {
                     goTo(loc)
+                    done
                 }
             }
         }
@@ -107,9 +109,11 @@ rule "claim an order" when !hasOrder() and !isCarrying() and pendingOrderCount()
     match order {
         none => {
             // raced with another bot; the count was stale, nothing to claim
+            yield
         }
         value(o: Order) => {
             claimOrder(o)
+            done
         }
     }
 }
@@ -136,6 +140,7 @@ rule "idle top-up" when !isCarrying() and currentCharge() < 1.0 {
         }
         value(c: Target) => {
             goTo(c)
+            done
         }
     }
 }
@@ -146,6 +151,7 @@ default {
         pickupIncomingDelivery()
     } else {
         // stop checking further on
+        yield
         done
     }
 }
