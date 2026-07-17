@@ -127,6 +127,12 @@ const typeEnv: TypeEnv = {
         [AST.LetDecl.$type, tc_LetDecl as TCRule],
         [AST.Call.$type, tc_Call as TCRule],
         [AST.Ref.$type, tc_Ref as TCRule],
+        [AST.Rule.$type, tc_Rule as TCRule],
+        [AST.Branch.$type, tc_Branch as TCRule],
+        [AST.ElseIf.$type, tc_ElseIf as TCRule],
+        [AST.Match.$type, tc_Match as TCRule],
+        [AST.NegationExpr.$type, tc_NegationExpr as TCRule],
+        [AST.NegativeExpr.$type, tc_NegativeExpr as TCRule],
     ]),
 };
 
@@ -192,21 +198,28 @@ function tc_BinExpr(expr: AST.BinExpr): LanguageType {
         case "*":
         case "/":
         case "+":
-        case "-":
-        case "<":
-        case ">":
-        case "<=":
-        case ">=": {
+        case "-": {
+            // arithmetic: numbers in, number out
             expectType(expr.left, t1, PrimitiveTypes.Number);
             expectType(expr.right, t2, PrimitiveTypes.Number);
             return PrimitiveTypes.Number;
         }
 
+        case "<":
+        case ">":
+        case "<=":
+        case ">=": {
+            // relational: numbers in, boolean out
+            expectType(expr.left, t1, PrimitiveTypes.Number);
+            expectType(expr.right, t2, PrimitiveTypes.Number);
+            return PrimitiveTypes.Bool;
+        }
+
         case "!=":
         case "==": {
-            // just have to be the same type
+            // equality: operands must agree, result is a boolean
             expectType(expr.left, t1, t2);
-            return t1;
+            return PrimitiveTypes.Bool;
         }
 
         case "and":
@@ -234,6 +247,26 @@ function tc_LiteralNum(): LanguageType {
 
 function tc_LiteralBool(): LanguageType {
     return PrimitiveTypes.Bool;
+}
+
+/**
+ * Type check a boolean negation (`!expr`).
+ * The operand must be a boolean, and the result is a boolean.
+ */
+function tc_NegationExpr(expr: AST.NegationExpr): LanguageType {
+    const t = tc(expr.expr);
+    expectType(expr.expr, PrimitiveTypes.Bool, t);
+    return PrimitiveTypes.Bool;
+}
+
+/**
+ * Type check an arithmetic negation (`-expr`).
+ * The operand must be a number, and the result is a number.
+ */
+function tc_NegativeExpr(expr: AST.NegativeExpr): LanguageType {
+    const t = tc(expr.expr);
+    expectType(expr.expr, PrimitiveTypes.Number, t);
+    return PrimitiveTypes.Number;
 }
 
 /**
@@ -348,6 +381,66 @@ function tc_Ref(ref: AST.Ref): LanguageType {
     } else {
         return decodeAnnotation(decl.typeName);
     }
+}
+
+/**
+ * Type check a policy rule.
+ * The guard is a condition, so it must be a boolean expression.
+ * A rule is not itself an expression; we report its guard's type.
+ */
+function tc_Rule(rule: AST.Rule): LanguageType {
+    const guardType = tc(rule.guard);
+    expectType(rule.guard, PrimitiveTypes.Bool, guardType);
+    return PrimitiveTypes.Bool;
+}
+
+/**
+ * Type check a branch (`if`).
+ * The condition must be a boolean expression.
+ */
+function tc_Branch(branch: AST.Branch): LanguageType {
+    const condType = tc(branch.cond);
+    expectType(branch.cond, PrimitiveTypes.Bool, condType);
+    return PrimitiveTypes.Bool;
+}
+
+/**
+ * Type check an else-if continuation.
+ * The `elseif` leg carries a condition (which must be boolean); the bare
+ * `else` leg has none, so there is nothing to check there.
+ */
+function tc_ElseIf(elseif: AST.ElseIf): LanguageType {
+    if (!elseif.cond) {
+        // plain `else`, no condition to type check
+        return PrimitiveTypes.Void;
+    }
+    const condType = tc(elseif.cond);
+    expectType(elseif.cond, PrimitiveTypes.Bool, condType);
+    return PrimitiveTypes.Bool;
+}
+
+/**
+ * Type check a match statement.
+ * The matched expression must be a Maybe, and the `value` leg's bound
+ * parameter must be declared as the Maybe's unwrapped base type.
+ * The match itself does not produce a value.
+ */
+function tc_Match(match: AST.Match): LanguageType {
+    const exprType = tc(match.expr);
+    if (exprType.$type !== "Maybe") {
+        throw fail(
+            match.expr,
+            `Expected a Maybe type to match on, but received type '${print(exprType)}'`,
+        );
+    }
+
+    // the `value(param)` leg unwraps the Maybe: its param must be the base type
+    if (match.value && match.param) {
+        const paramType = decodeAnnotation(match.param.typeName);
+        expectType(match.param, exprType.baseType, paramType);
+    }
+
+    return PrimitiveTypes.Void;
 }
 
 /**

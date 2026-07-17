@@ -82,7 +82,9 @@ describe("Validating", () => {
 
         const messages = getDiagnosticMessages(doc);
         expect(messages.length).toBeGreaterThan(0);
-        expect(messages.some((m) => m.includes("TC LetDecl"))).toBe(true);
+        expect(messages.some((m) => m.includes("Type Error on LetDecl"))).toBe(
+            true,
+        );
     });
 
     test("check call arity mismatch is reported", async () => {
@@ -143,7 +145,172 @@ describe("Validating", () => {
         );
 
         const messages = getDiagnosticMessages(doc);
-        expect(messages.some((m) => m.includes("TC LetDecl"))).toBe(true);
+        expect(messages.some((m) => m.includes("Type Error on LetDecl"))).toBe(
+            true,
+        );
+    });
+
+    test("check non-boolean rule guard is reported", async () => {
+        // a rule guard must be a boolean condition, not a number
+        const doc = await parse(
+            `
+            rule "Langium" when 1 + 2 {
+                done
+            }
+
+            default {
+                done
+            }
+        `,
+            { validation: true },
+        );
+
+        const messages = getDiagnosticMessages(doc);
+        expect(messages.some((m) => m.includes("Type Error on Rule"))).toBe(
+            true,
+        );
+    });
+
+    test("check non-boolean branch condition is reported", async () => {
+        // an `if` condition must be boolean
+        const doc = await parse(
+            `
+            rule "Langium" when true {
+                if (1 + 2) {
+                    done
+                }
+            }
+
+            default {
+                done
+            }
+        `,
+            { validation: true },
+        );
+
+        const messages = getDiagnosticMessages(doc);
+        expect(messages.some((m) => m.includes("Type Error on Branch"))).toBe(
+            true,
+        );
+    });
+
+    test("check non-boolean elseif condition is reported", async () => {
+        // an `elseif` condition must be boolean
+        const doc = await parse(
+            `
+            rule "Langium" when true {
+                if (true) {
+                    done
+                } elseif (42) {
+                    done
+                }
+            }
+
+            default {
+                done
+            }
+        `,
+            { validation: true },
+        );
+
+        const messages = getDiagnosticMessages(doc);
+        expect(messages.some((m) => m.includes("Type Error on ElseIf"))).toBe(
+            true,
+        );
+    });
+
+    test("check well-typed branch/elseif/else chain has no errors", async () => {
+        const doc = await parse(
+            `
+            rule "Langium" when true {
+                if (true) {
+                    done
+                } elseif (false) {
+                    done
+                } else {
+                    done
+                }
+            }
+
+            default {
+                done
+            }
+        `,
+            { validation: true },
+        );
+
+        const messages = getDiagnosticMessages(doc);
+        expect(messages).toEqual([]);
+    });
+
+    test("check match on non-Maybe is reported", async () => {
+        // freeChargerCount(): Number is not a Maybe, so it can't be matched
+        const doc = await parse(
+            `
+            rule "Langium" when true {
+                match freeChargerCount() {
+                    none => { done }
+                    value(x: Number) => { done }
+                }
+            }
+
+            default {
+                done
+            }
+        `,
+            { validation: true },
+        );
+
+        const messages = getDiagnosticMessages(doc);
+        expect(messages.some((m) => m.includes("Type Error on Match"))).toBe(
+            true,
+        );
+    });
+
+    test("check match value param type mismatch is reported", async () => {
+        // nearestCharger(): Maybe<Target> unwraps to Target, not Number
+        const doc = await parse(
+            `
+            rule "Langium" when true {
+                match nearestCharger() {
+                    none => { done }
+                    value(x: Number) => { done }
+                }
+            }
+
+            default {
+                done
+            }
+        `,
+            { validation: true },
+        );
+
+        const messages = getDiagnosticMessages(doc);
+        expect(messages.some((m) => m.includes("Type Error on Match"))).toBe(
+            true,
+        );
+    });
+
+    test("check well-typed match has no errors", async () => {
+        // nearestCharger(): Maybe<Target> unwraps to Target
+        const doc = await parse(
+            `
+            rule "Langium" when true {
+                match nearestCharger() {
+                    none => { done }
+                    value(x: Target) => { done }
+                }
+            }
+
+            default {
+                done
+            }
+        `,
+            { validation: true },
+        );
+
+        const messages = getDiagnosticMessages(doc);
+        expect(messages).toEqual([]);
     });
 });
 
