@@ -74,11 +74,11 @@ function ensurePlatform(): Promise<void> {
                 json: JSON.stringify({
                     "workbench.colorTheme": "Default Dark Modern",
                     "editor.minimap.enabled": false,
-                    "editor.fontSize": 14,
+                    "editor.fontSize": 13,
                 }),
             },
             // contribute the WPL language + its TextMate grammar so highlighting
-            // and bracket/comment behaviour match the extension exactly.
+            // and bracket/comment behavior match the extension exactly.
             extensions: [
                 {
                     config: {
