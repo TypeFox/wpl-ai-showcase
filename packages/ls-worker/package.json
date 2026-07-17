@@ -1,0 +1,28 @@
+{
+    "name": "ls-worker",
+    "description": "WPL Language Server Worker",
+    "version": "0.0.1",
+    "displayName": "warehouse-policy-language-ls-worker",
+    "type": "module",
+    "engines": {
+        "vscode": "^1.91.0"
+    },
+    "main": "./out/main.js",
+    "scripts": {
+        "clean": "rm -fr *.tsbuildinfo out",
+        "build": "tsc -b tsconfig.json && node esbuild.mjs",
+        "build:clean": "npm run clean && npm run build",
+        "test": "echo 'No tests'"
+    },
+    "dependencies": {
+        "wpl-language": "0.0.1",
+        "vscode-languageserver": "~10.0.1"
+    },
+    "devDependencies": {
+        "@types/vscode": "~1.91.0",
+        "esbuild": "~0.28.1"
+    },
+    "vsce": {
+        "dependencies": false
+    }
+}

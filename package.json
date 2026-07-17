@@ -30,6 +30,7 @@
         "packages/language",
         "packages/cli",
         "packages/extension",
+        "packages/ls-worker",
         "packages/harness-server",
         "packages/harness-client",
         "packages/app"
