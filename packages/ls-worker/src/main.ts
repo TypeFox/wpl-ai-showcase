@@ -1,7 +1,13 @@
 import { EmptyFileSystem } from "langium";
 import { startLanguageServer } from "langium/lsp";
-import { BrowserMessageReader, BrowserMessageWriter } from "vscode-languageclient/browser";
-import { createConnection } from "vscode-languageserver/browser";
+// the message reader/writer come from vscode-languageserver/browser (the server
+// package) — NOT vscode-languageclient, which does a `require("vscode")` that
+// cannot run inside a worker and crashes the bundle.
+import {
+    BrowserMessageReader,
+    BrowserMessageWriter,
+    createConnection,
+} from "vscode-languageserver/browser";
 import { createWplServices } from "wpl-language";
 
 // Create a connection to the client

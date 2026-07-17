@@ -1,30 +1,46 @@
-import Editor, { loader } from "@monaco-editor/react";
-import * as monaco from "monaco-editor";
+import { useEffect, useRef } from "react";
 import { DEFAULT_POLICY } from "../shell/defaultPolicy";
-
-// point the Monaco loader at the locally-bundled monaco instead of a CDN — the
-// Electron app runs offline and must not fetch editor assets over the network.
-loader.config({ monaco });
+import { startWplEditor, type WplEditorHandle } from "../editor/wplEditor";
 
 /**
- * The Monaco-based policy editor view. Wiring the Langium language client
- * (syntax highlighting + LSP diagnostics) lands in a later slice; this slice
- * only mounts the editor with the default policy loaded.
+ * The Monaco-based policy editor view. Mounts the WPL editor stack
+ * (monaco-languageclient extended mode) into a container ref: TextMate
+ * highlighting plus live diagnostics from the in-browser Langium language
+ * server running in a web-worker (ADR-0016, ADR-0017). All the wiring lives in
+ * `startWplEditor`; this component only owns the mount lifecycle.
  */
 export function EditorView(): React.JSX.Element {
+    const containerRef = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+        const container = containerRef.current;
+        if (!container) {
+            return;
+        }
+        // guard against React StrictMode's double-invoke and async teardown:
+        // if the effect is cleaned up before the editor finishes booting, we
+        // still dispose the handle once it resolves.
+        let disposed = false;
+        let handle: WplEditorHandle | undefined;
+        void startWplEditor(container, DEFAULT_POLICY).then((started) => {
+            handle = started;
+            if (disposed) {
+                void handle.dispose();
+            }
+        });
+        return () => {
+            disposed = true;
+            if (handle) {
+                void handle.dispose();
+            }
+        };
+    }, []);
+
     return (
-        <div className="editor-view" data-testid="editor-view">
-            <Editor
-                height="100%"
-                defaultLanguage="plaintext"
-                defaultValue={DEFAULT_POLICY}
-                theme="vs-dark"
-                options={{
-                    minimap: { enabled: false },
-                    fontSize: 14,
-                    readOnly: false,
-                }}
-            />
-        </div>
+        <div
+            className="editor-view"
+            data-testid="editor-view"
+            ref={containerRef}
+        />
     );
 }

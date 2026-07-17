@@ -3,9 +3,16 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!--
+      the monaco-languageclient / @codingame VS Code API layer needs a looser
+      CSP than the rest of the app: 'unsafe-eval' to instantiate the oniguruma
+      TextMate WASM, and data:/blob: in connect-src for its in-memory virtual
+      filesystem (language configuration, theme, and extension resources are
+      served as data: URIs). Highlighting silently fails without these.
+    -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self' ws://localhost:* wss://localhost:*"
+      content="default-src 'self'; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self' data: blob: ws://localhost:* wss://localhost:*"
     />
     <title>Warehouse Robotics Sim (Web)</title>
   </head>

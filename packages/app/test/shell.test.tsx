@@ -2,13 +2,12 @@ import { describe, test, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { App } from "../src/renderer/src/App";
 
-// Monaco and its React wrapper pull in browser-only modules (workers, DOM
-// measurement) that do not load under jsdom, so stub them for the shell test.
-// We are asserting the shell composition and tab-switching, not Monaco itself.
-vi.mock("monaco-editor", () => ({}));
-vi.mock("@monaco-editor/react", () => ({
-    default: () => <div data-testid="monaco-editor" />,
-    loader: { config: () => undefined },
+// the WPL editor stack (monaco-languageclient extended mode + the LS web-worker)
+// pulls in browser-only modules that do not load under jsdom, so stub the boot
+// function. EditorView itself stays real — it still renders the editor-view
+// container — and we assert shell composition + tab-switching, not Monaco.
+vi.mock("../src/renderer/src/editor/wplEditor", () => ({
+    startWplEditor: () => Promise.resolve({ dispose: () => Promise.resolve() }),
 }));
 
 // the harness client opens a real WebSocket; stub it so the shell test asserts
@@ -44,7 +43,6 @@ describe("two-pane application shell", () => {
         render(<App />);
         fireEvent.click(screen.getByRole("tab", { name: "Policy Editor" }));
         expect(screen.getByTestId("editor-view")).toBeTruthy();
-        expect(screen.getByTestId("monaco-editor")).toBeTruthy();
         expect(screen.queryByTestId("sim-view")).toBeNull();
         expect(screen.queryByTestId("metrics-overlay")).toBeNull();
     });

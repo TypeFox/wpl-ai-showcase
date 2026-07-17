@@ -10,10 +10,9 @@ const ctx = await esbuild.context({
     target: "ES2022",
     format: "esm",
     loader: { ".ts": "ts" },
-    external: ["vscode"],
     platform: "browser",
     sourcemap: true,
-    minify
+    minify,
 });
 
 await ctx.rebuild();

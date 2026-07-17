@@ -8,6 +8,13 @@
         "vscode": "^1.91.0"
     },
     "main": "./out/main.js",
+    "exports": {
+        ".": "./out/main.js",
+        "./worker": "./out/main.js"
+    },
+    "files": [
+        "out"
+    ],
     "scripts": {
         "clean": "rm -fr *.tsbuildinfo out",
         "build": "tsc -b tsconfig.json && node esbuild.mjs",

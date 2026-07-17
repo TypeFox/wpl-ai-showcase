@@ -463,6 +463,13 @@ function tc_Match(match: AST.Match): LanguageType {
  * @returns
  */
 function tc(node: AstNode): LanguageType {
+    // a missing node is a hole in an incomplete AST (normal while the user is
+    // mid-edit — the parser already reports the syntax error). Bail with a
+    // TCError rather than dereferencing undefined so validation cannot crash.
+    if (!node) {
+        throw new TCError("Cannot type check a missing node");
+    }
+
     const cached = typeEnv.computed.get(node);
     if (cached) {
         return cached;
@@ -481,14 +488,25 @@ function tc(node: AstNode): LanguageType {
 
 /**
  * Type checking results returned to the caller
- * TFPass: Good check
- * TCFail: Outright failure
+ * TCPass: good check, carries the inferred type
+ * TCFail: a real type mismatch, carries the offending node + message
+ * TCSkip: could not type check this subtree (incomplete AST / unhandled node);
+ *         not an error to report — the parser covers the underlying problem
  */
-export type TCResult = TCPass | TCFail;
+export type TCResult = TCPass | TCFail | TCSkip;
+
+/** Result when a subtree could not be type checked and was skipped. */
+export interface TCSkip {
+    skipped: true;
+}
 
 export function isPass(o: unknown): o is TCPass {
     // rework as a prototype check
     return o instanceof Object && !!(o as { type: unknown })["type"];
+}
+
+export function isSkip(o: unknown): o is TCSkip {
+    return o instanceof Object && (o as { skipped?: unknown }).skipped === true;
 }
 
 /**
@@ -499,23 +517,29 @@ export interface TCPass {
 }
 
 /**
- * Type check this AST node according to our encoded rules
+ * Type check this AST node according to our encoded rules.
  * Builds upon previous type checking results, weakly caching computed types wrt their nodes.
- * A tc failure will unwind the check, and only return the failure.
- * A tc error will throw an exception where we cannot proceed, such as for an checking a node type without an associated rule.
- *
- * @throws When we encounter a node for which we don't have a registered rule to type check
+ * A TCFail (a real type mismatch) unwinds the check and is returned so the
+ * caller can report it as a diagnostic.
+ * A TCError (we cannot proceed — a missing node in an incomplete AST, or a node
+ * type with no registered rule) is swallowed and reported as "no result": the
+ * subtree simply isn't type-checked. Incomplete ASTs are the norm during live
+ * editing and the parser already surfaces the underlying syntax error, so a
+ * TCError must never crash the validation pass.
  */
 export function typecheck(node: AstNode): TCResult {
     try {
         return { type: tc(node) };
     } catch (e) {
         if (isFail(e)) {
-            // return as a failure here
+            // a real type mismatch — return it so the caller reports it.
             return e;
-        } else {
-            // continue rethrowing for other cases
-            throw e;
         }
+        if (e instanceof TCError) {
+            // cannot type check this subtree; skip rather than crash.
+            return { skipped: true };
+        }
+        // anything else is a genuine bug — let it surface.
+        throw e;
     }
 }

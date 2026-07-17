@@ -9,7 +9,9 @@
     },
     "files": [
         "out",
-        "src"
+        "src",
+        "syntaxes",
+        "language-configuration.json"
     ],
     "main": "./out/index.js",
     "module": "./out/index.js",
@@ -17,7 +19,9 @@
         ".": {
             "types": "./out/index.d.ts",
             "default": "./out/index.js"
-        }
+        },
+        "./syntaxes/wpl.tmLanguage.json": "./syntaxes/wpl.tmLanguage.json",
+        "./language-configuration.json": "./language-configuration.json"
     },
     "typesVersions": {
         "*": {
