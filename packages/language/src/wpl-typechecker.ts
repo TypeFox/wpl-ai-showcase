@@ -125,6 +125,7 @@ const typeEnv: TypeEnv = {
         [AST.LiteralNum.$type, tc_LiteralNum as TCRule],
         [AST.LiteralBool.$type, tc_LiteralBool as TCRule],
         [AST.LetDecl.$type, tc_LetDecl as TCRule],
+        [AST.Call.$type, tc_Call as TCRule],
     ]),
 };
 
@@ -140,11 +141,38 @@ function expectType(
     expected: LanguageType,
     actual: LanguageType,
 ): void {
-    if (expected !== actual) {
+    if (!cmp(expected, actual)) {
         throw fail(
             node,
-            `Expected type '${expected}', but received type '${actual}'`,
+            `Expected type '${print(expected)}', but received type '${print(actual)}'`,
         );
+    }
+}
+
+/**
+ * Compares language types
+ */
+function cmp(t1: LanguageType, t2: LanguageType): boolean {
+    if (t1.$type === "Maybe") {
+        if (t2.$type !== "Maybe") {
+            return false;
+        }
+        const m1 = t1.$type === t2.$type;
+        const m2 = t1.baseType.$type === t2.baseType.$type;
+        return m1 && m2;
+    } else {
+        return t1.$type === t2.$type;
+    }
+}
+
+/**
+ * Converts a language type into its string equivalent, for errors & logging
+ */
+function print(lt: LanguageType): string {
+    if (lt.$type === "Maybe") {
+        return `Maybe<${lt.baseType.$type}>`;
+    } else {
+        return lt.$type;
     }
 }
 
@@ -260,6 +288,42 @@ function tc_LetDecl(ld: AST.LetDecl): LanguageType {
     expectType(ld, t1, t2);
 
     return t1;
+}
+
+/**
+ * Type check a function call.
+ * Resolves the referenced function declaration, checks the arg count and
+ * each arg's type against the corresponding parameter, then yields the
+ * function's declared return type.
+ */
+function tc_Call(call: AST.Call): LanguageType {
+    // resolve the referenced function declaration
+    const fnDecl = call.call.ref;
+    if (!fnDecl) {
+        throw new TCError(
+            "Unable to resolve function declaration reference when type checking call",
+        );
+    }
+
+    // arity must match: no varargs / optional params in WPL
+    if (call.args.length !== fnDecl.params.length) {
+        throw fail(
+            call,
+            `Function '${fnDecl.name}' expects ${fnDecl.params.length} argument(s), but received ${call.args.length}`,
+        );
+    }
+
+    // check each arg against its corresponding parameter type
+    for (let i = 0; i < fnDecl.params.length; i++) {
+        const param = fnDecl.params[i];
+        const arg = call.args[i];
+        const paramType = decodeAnnotation(param.typeName);
+        const argType = tc(arg.value);
+        expectType(arg, paramType, argType);
+    }
+
+    // the call evaluates to the function's declared return type
+    return decodeAnnotation(fnDecl.returnType);
 }
 
 /**

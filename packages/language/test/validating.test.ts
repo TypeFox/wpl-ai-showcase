@@ -45,6 +45,66 @@ describe("Validating", () => {
         const messages = getDiagnosticMessages(doc);
         expect(messages).toEqual([]);
     });
+
+    test("check call with correct return type", async () => {
+        // freeChargerCount(): Number — its return type must satisfy the annotation
+        const doc = await parse(
+            `
+            rule "Langium" when true {
+                let x: Number = freeChargerCount()
+            }
+
+            default {
+                done
+            }
+        `,
+            { validation: true },
+        );
+
+        const messages = getDiagnosticMessages(doc);
+        expect(messages).toEqual([]);
+    });
+
+    test("check call return type mismatch is reported", async () => {
+        // freeChargerCount(): Number cannot satisfy a Bool annotation
+        const doc = await parse(
+            `
+            rule "Langium" when true {
+                let x: Bool = freeChargerCount()
+            }
+
+            default {
+                done
+            }
+        `,
+            { validation: true },
+        );
+
+        const messages = getDiagnosticMessages(doc);
+        expect(messages.length).toBeGreaterThan(0);
+        expect(messages.some((m) => m.includes("TC LetDecl"))).toBe(true);
+    });
+
+    test("check call arity mismatch is reported", async () => {
+        // distanceTo(t: Target): Number expects one argument, not zero
+        const doc = await parse(
+            `
+            rule "Langium" when true {
+                let x: Number = distanceTo()
+            }
+
+            default {
+                done
+            }
+        `,
+            { validation: true },
+        );
+
+        const messages = getDiagnosticMessages(doc);
+        expect(messages.some((m) => m.includes("expects 1 argument"))).toBe(
+            true,
+        );
+    });
 });
 
 /**
