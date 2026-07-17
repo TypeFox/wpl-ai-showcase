@@ -139,6 +139,9 @@ ParamDecl:
  */
 Expr: BinExpr;
 
+/**
+ * Binary exprs ordered by decreasing precedence
+ */
 infix BinExpr on PrimaryExpr:
     right assoc '^'
     > '*' | '/'
