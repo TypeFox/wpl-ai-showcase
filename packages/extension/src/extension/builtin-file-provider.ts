@@ -1,13 +1,17 @@
-import * as vscode from 'vscode';
-import { builtins } from '../../../language/src/wpl-builtins.js';
+import * as vscode from "vscode";
+import { builtins } from "../../../language/src/wpl-builtins.js";
 
 export class WPLBuiltinFSProvider implements vscode.FileSystemProvider {
     static register(context: vscode.ExtensionContext) {
         context.subscriptions.push(
-            vscode.workspace.registerFileSystemProvider('builtin', new WPLBuiltinFSProvider(), {
-                isReadonly: true,
-                isCaseSensitive: false,
-            }),
+            vscode.workspace.registerFileSystemProvider(
+                "builtin",
+                new WPLBuiltinFSProvider(),
+                {
+                    isReadonly: true,
+                    isCaseSensitive: false,
+                },
+            ),
         );
     }
 
@@ -29,7 +33,9 @@ export class WPLBuiltinFSProvider implements vscode.FileSystemProvider {
 
     // The following class members only serve to satisfy the interface
 
-    private readonly didChangeFile = new vscode.EventEmitter<vscode.FileChangeEvent[]>();
+    private readonly didChangeFile = new vscode.EventEmitter<
+        vscode.FileChangeEvent[]
+    >();
     onDidChangeFile = this.didChangeFile.event;
 
     watch() {

@@ -61,7 +61,7 @@ ElseIf:
  * Let decl w/ static type annotation (fixed type sets)
  */
 LetDecl:
-    'let' name=ID ':' typeAnnotation=TypeAnnotation '=' value=Expr;
+    'let' name=ID ':' typeAnnotation=TypeAnnotation '=' expr=Expr;
 
 /**
  * Static type annotation.
@@ -74,7 +74,7 @@ TypeAnnotation:
  * Base types, encoded as terms
  */
 PrimitiveType:
-    typeDecl=[PrimitiveTypeDecl];
+    primTypeDecl=[PrimitiveTypeDecl];
 
 /**
  * Primitive type declaration
@@ -86,7 +86,7 @@ PrimitiveTypeDecl:
  * Maybe type, whose basis is a primitive type
  */
 MaybeType:
-    'Maybe' '<' typeDecl=[PrimitiveTypeDecl] '>';
+    'Maybe' '<' maybeTypeDecl=[PrimitiveTypeDecl] '>';
 
 /**
  * Fixed function calling

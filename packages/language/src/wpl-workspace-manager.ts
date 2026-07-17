@@ -1,7 +1,11 @@
-import { DefaultWorkspaceManager, URI } from 'langium';
-import type { LangiumDocument, LangiumDocumentFactory, WorkspaceFolder } from 'langium';
-import type { LangiumSharedServices } from 'langium/lsp';
-import { builtins } from './wpl-builtins.js';
+import { DefaultWorkspaceManager, URI } from "langium";
+import type {
+    LangiumDocument,
+    LangiumDocumentFactory,
+    WorkspaceFolder,
+} from "langium";
+import type { LangiumSharedServices } from "langium/lsp";
+import { builtins } from "./wpl-builtins.js";
 
 /**
  * Customized workspace manager that loads a built-in lib
@@ -19,7 +23,10 @@ export class WPLWorkspaceManager extends DefaultWorkspaceManager {
         collector: (document: LangiumDocument) => void,
     ): Promise<void> {
         await super.loadAdditionalDocuments(folders, collector);
-        const doc = this.docFactory.fromString(builtins, URI.parse('builtin:///builtins.wpl'));
+        const doc = this.docFactory.fromString(
+            builtins,
+            URI.parse("builtin:///builtins.wpl"),
+        );
         collector(doc);
     }
 }

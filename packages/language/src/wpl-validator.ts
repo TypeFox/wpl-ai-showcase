@@ -1,5 +1,16 @@
-import { AstUtils, type ValidationAcceptor, type ValidationChecks } from "langium";
-import { isStmt, isYield, LetDecl, type DefaultRule, type Policy, type WplAstType } from "./generated/ast.js";
+import {
+    AstUtils,
+    type ValidationAcceptor,
+    type ValidationChecks,
+} from "langium";
+import {
+    isStmt,
+    isYield,
+    LetDecl,
+    type DefaultRule,
+    type Policy,
+    type WplAstType,
+} from "./generated/ast.js";
 import type { WplServices } from "./wpl-module.js";
 import { isFail, typecheck } from "./wpl-typechecker.js";
 
@@ -12,7 +23,7 @@ export function registerValidationChecks(services: WplServices) {
     const checks: ValidationChecks<WplAstType> = {
         LetDecl: validator.checkLetDecl,
         Policy: validator.checkPolicy,
-        DefaultRule: validator.checkDefaultRule
+        DefaultRule: validator.checkDefaultRule,
     };
     registry.register(checks, validator);
 }
@@ -30,13 +41,9 @@ export class WplValidator {
         const rules = policy.rules;
 
         if (!policy.isLibrary && rules.length === 0) {
-            accept(
-                "warning",
-                "A policy should have at least one rule in it.",
-                {
-                    node: policy
-                }
-            )
+            accept("warning", "A policy should have at least one rule in it.", {
+                node: policy,
+            });
         }
 
         const ruleDescrips: Set<string> = new Set<string>();
@@ -74,13 +81,9 @@ export class WplValidator {
     checkLetDecl(ld: LetDecl, accept: ValidationAcceptor): void {
         const result = typecheck(ld);
         if (isFail(result)) {
-            accept(
-                "error",
-                "TC LetDecl: " + result.error,
-                {
-                    node: result.node
-                }
-            );
+            accept("error", "TC LetDecl: " + result.error, {
+                node: result.node,
+            });
         }
     }
 
@@ -88,13 +91,9 @@ export class WplValidator {
         const nodes = AstUtils.streamAllContents(rule);
         for (const node of nodes) {
             if (isStmt(node) && isYield(node)) {
-                accept(
-                    "error",
-                    "Cannot yield in the default rule!",
-                    {
-                        node,
-                    },
-                );
+                accept("error", "Cannot yield in the default rule!", {
+                    node,
+                });
             }
         }
     }

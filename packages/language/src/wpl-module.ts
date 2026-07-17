@@ -44,10 +44,13 @@ export const WplModule: Module<
     },
 };
 
-export const WplSharedModule: Module<LangiumSharedServices, PartialLangiumSharedServices> = {
+export const WplSharedModule: Module<
+    LangiumSharedServices,
+    PartialLangiumSharedServices
+> = {
     workspace: {
         WorkspaceManager: (services) => new WPLWorkspaceManager(services),
-    }
+    },
 };
 
 /**
@@ -72,7 +75,7 @@ export function createWplServices(context: DefaultSharedModuleContext): {
     const shared = inject(
         createDefaultSharedModule(context),
         WplGeneratedSharedModule,
-        WplSharedModule
+        WplSharedModule,
     );
     const Wpl = inject(
         createDefaultModule({ shared }),

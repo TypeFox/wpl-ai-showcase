@@ -29,7 +29,8 @@ function getDiagnosticMessages(doc: LangiumDocument<Policy>): string[] {
 
 describe("Validating", () => {
     test("check no errors", async () => {
-        const doc = await parse(`
+        const doc = await parse(
+            `
             rule "Langium" when true {
                 let x: Number = 1
             }
@@ -37,7 +38,9 @@ describe("Validating", () => {
             default {
                 done // noop
             }
-        `, { validation: true });
+        `,
+            { validation: true },
+        );
 
         const messages = getDiagnosticMessages(doc);
         expect(messages).toEqual([]);

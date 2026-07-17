@@ -36,10 +36,7 @@
             "name": "Vitest: Run All Tests",
             "type": "node",
             "request": "launch",
-            "skipFiles": [
-                "<node_internals>/**",
-                "**/node_modules/**",
-            ],
+            "skipFiles": ["<node_internals>/**", "**/node_modules/**"],
             "cwd": "${workspaceFolder}",
             "runtimeExecutable": "npx",
             "args": ["vitest", "run", "--no-watch"],
@@ -55,10 +52,7 @@
             "type": "node",
             "request": "launch",
             "autoAttachChildProcesses": true,
-            "skipFiles": [
-                "<node_internals>/**",
-                "**/node_modules/**",
-            ],
+            "skipFiles": ["<node_internals>/**", "**/node_modules/**"],
             "cwd": "${workspaceFolder}",
             "runtimeExecutable": "npx",
             "args": ["vitest", "run", "${file}"],
@@ -68,6 +62,6 @@
             "smartStep": true,
             "console": "integratedTerminal",
             "outFiles": []
-        },
+        }
     ]
 }

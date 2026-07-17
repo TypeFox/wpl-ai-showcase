@@ -16,7 +16,7 @@ export class TCError extends Error {
     public code?: number;
     constructor(message: string, code?: number) {
         super(message);
-        this.name = 'TCError';
+        this.name = "TCError";
         if (code) {
             this.code = code;
         }
@@ -25,30 +25,36 @@ export class TCError extends Error {
 }
 
 /**
- * Types embedded in the language
+ * Language types we support
  */
-enum LanguageType {
-    Number,
-    Bool,
-    Target,
-    Item,
-    Order,
-    Void
-}
+type LanguageType = PrimitiveLanguageType | MaybeLanguageType;
 
 /**
- * Type checking results
- * TFPass: Good check
- * TCFail: Outright failure
+ * Primitive types
  */
-export type TCResult = TCPass | TCFail;
+type PrimitiveLanguageType = {
+    $type: "Number" | "Bool" | "Target" | "Item" | "Order" | "Void";
+};
 
 /**
- * Resulting language type of a check
+ * Upfront primitive types, for easy access
  */
-export interface TCPass {
-    type: LanguageType;
-}
+const PrimitiveTypes: Record<PrimitiveLanguageType["$type"], LanguageType> = {
+    Number: { $type: "Number" },
+    Bool: { $type: "Bool" },
+    Target: { $type: "Target" },
+    Item: { $type: "Item" },
+    Order: { $type: "Order" },
+    Void: { $type: "Void" },
+};
+
+/**
+ * Maybe types, which can only be based on primitives (no nested maybes)
+ */
+type MaybeLanguageType = {
+    $type: "Maybe";
+    baseType: LanguageType;
+};
 
 /**
  * Associated node where the failure was recorded
@@ -59,33 +65,20 @@ export interface TCFail {
 }
 
 /**
- * Create a tc pass with the resulting type
- */
-function pass(t: LanguageType): TCPass {
-    return {
-        type: t
-    };
-}
-
-/**
- * Create a tc failure associated with a given AST node
+ * Returns a tc failure associated with a given AST node.
+ * Expected that this is called from `typecheck`, which will handle and report failures
  */
 function fail(node: AstNode, error: string): TCFail {
     return {
         node,
-        error
+        error,
     };
 }
 
-type TCRule = (node: AstNode) => TCResult;
-
-export function isPass(o: unknown): o is TCPass {
-    // rework as a prototype check
-    return (o instanceof Object && !!(o as { type: unknown })['type']);
-}
+type TCRule = (node: AstNode) => LanguageType;
 
 export function isFail(o: unknown): o is TCFail {
-    return !isPass(o);
+    return o instanceof Object && !!(o as { node: unknown })["node"];
 }
 
 /**
@@ -95,134 +88,104 @@ export function isFail(o: unknown): o is TCFail {
  */
 interface TypeEnv {
     /**
-     * Types we have in our env
+     * Nominal types we have in our env.
      */
-    types: LanguageType[],
+    types: Map<string, LanguageType>;
 
     /**
      * Computed Types
      * Given nodes that have a given type computed
      */
-    computed: WeakMap<AstNode, TCResult>;
+    computed: WeakMap<AstNode, LanguageType>;
 
     /**
-     * Rule mapping. For registering 
+     * Rule mapping. For registering
      */
     rules: Map<string, TCRule>;
 }
 
-
+/**
+ * Default type env, pre-configured w/ primitives & rules.
+ * But computed types are empty by default, until we start type checking
+ */
 const typeEnv: TypeEnv = {
-    types: [
-        LanguageType.Number,
-        LanguageType.Bool,
-        LanguageType.Target,
-        LanguageType.Item,
-        LanguageType.Order,
-        LanguageType.Void
-    ],
+    types: new Map([
+        ["Number", PrimitiveTypes.Number],
+        ["Bool", PrimitiveTypes.Bool],
+        ["Target", PrimitiveTypes.Target],
+        ["Item", PrimitiveTypes.Item],
+        ["Order", PrimitiveTypes.Order],
+        ["Void", PrimitiveTypes.Void],
+    ]),
 
     computed: new Map(),
 
     rules: new Map([
-        [
-            AST.BinExpr.$type,
-            tc_BinExpr
-        ],
-        [
-            AST.LiteralNum.$type,
-            tc_LiteralNum
-        ],
-        [
-            AST.LiteralBool.$type,
-            tc_LiteralBool
-        ],
-        [
-            AST.LetDecl.$type,
-            tc_LetDecl
-        ]
-    ]) as Map<string, TCRule>
+        [AST.BinExpr.$type, tc_BinExpr as TCRule],
+        [AST.LiteralNum.$type, tc_LiteralNum as TCRule],
+        [AST.LiteralBool.$type, tc_LiteralBool as TCRule],
+        [AST.LetDecl.$type, tc_LetDecl as TCRule],
+    ]),
 };
 
 function unreachable(_u: never) {}
 
 /**
  * Ensure an expected type is what we actually got
+ *
+ * @throws A TCFail when we don't match up as expected
  */
-function expectType(node: AstNode, expected: LanguageType, actual: LanguageType): TCResult {
-    if (expected === actual) {
-        return pass(actual);
-    } else {
-        return fail(node, `Expected type '${expected}', but received type '${actual}'`);
+function expectType(
+    node: AstNode,
+    expected: LanguageType,
+    actual: LanguageType,
+): void {
+    if (expected !== actual) {
+        throw fail(
+            node,
+            `Expected type '${expected}', but received type '${actual}'`,
+        );
     }
 }
 
 /**
  * Type check a binary expr
- * @param expr 
- * @returns 
+ * @param expr
+ * @returns
  */
-function tc_BinExpr(expr: AST.BinExpr): TCResult {
+function tc_BinExpr(expr: AST.BinExpr): LanguageType {
     const t1 = tc(expr.left);
-
-    if (isFail(t1)) {
-        return t1;
-    }
-
     const t2 = tc(expr.right);
-
-    if (isFail(t2)) {
-        return t2;
-    }
-
     const op = expr.operator;
 
     switch (op) {
-        case '^':
-        case '*':
-        case '/':
-        case '+':
-        case '-':
-        case '<':
-        case '>':
-        case '<=':
-        case '>=': {
-            const c1 = expectType(expr.left, t1.type, LanguageType.Number);
-            if (isFail(c1)) {
-                return c1;
-            }
-
-            const c2 = expectType(expr.right, t2.type, LanguageType.Number);
-            if (isFail(c2)) {
-                return c2;
-            }
-
-            return pass(LanguageType.Number);
+        case "^":
+        case "*":
+        case "/":
+        case "+":
+        case "-":
+        case "<":
+        case ">":
+        case "<=":
+        case ">=": {
+            expectType(expr.left, t1, PrimitiveTypes.Number);
+            expectType(expr.right, t2, PrimitiveTypes.Number);
+            return PrimitiveTypes.Number;
         }
 
-        case '!=':
-        case '==': {
+        case "!=":
+        case "==": {
             // just have to be the same type
-            const c1 = expectType(expr.left, t1.type, t2.type);
-            if (isFail(c1)) {
-                return c1;
-            }
-            return pass(c1.type);
+            expectType(expr.left, t1, t2);
+            return t1;
         }
 
-        case 'and':
-        case 'or': {
-            const c1 = expectType(expr.left, t1.type, LanguageType.Bool);
-            if (isFail(c1)) {
-                return c1;
-            }
+        case "and":
+        case "or": {
+            expectType(expr.left, t1, PrimitiveTypes.Bool);
+            expectType(expr.right, t2, PrimitiveTypes.Bool);
 
-            const c2 = expectType(expr.right, t2.type, LanguageType.Bool);
-            if (isFail(c2)) {
-                return c2;
-            }
-
-            return pass(LanguageType.Bool);
+            return PrimitiveTypes.Bool;
         }
 
         default:
@@ -230,41 +193,81 @@ function tc_BinExpr(expr: AST.BinExpr): TCResult {
     }
 
     if (t1 !== t2) {
-        return fail(expr, "Failed to typecheck binary expression");
+        throw fail(expr, "Failed to typecheck binary expression");
     }
 
-    return pass(LanguageType.Number);
+    return PrimitiveTypes.Number;
 }
 
-function tc_LiteralNum(): TCResult {
-    return pass(LanguageType.Number);
+function tc_LiteralNum(): LanguageType {
+    return PrimitiveTypes.Number;
 }
 
-function tc_LiteralBool(): TCResult {
-    return pass(LanguageType.Bool);
+function tc_LiteralBool(): LanguageType {
+    return PrimitiveTypes.Bool;
 }
 
-function tc_LetDecl(ld: AST.LetDecl): TCResult {
-    const typ = ld.typeAnnotation.typeDecl.ref;
-    if (!typ) {
-        return fail(ld.typeAnnotation, "Unable to check let declaration");
-    }
-
-    // TODO pickup from here
-    if (AST.isMaybeType(typ)) {
-
+/**
+ * Decodes a type annotation into a language type
+ * @param ta
+ */
+function decodeAnnotation(ta: AST.TypeAnnotation): LanguageType {
+    if (AST.isMaybeType(ta)) {
+        const typDecl = ta.maybeTypeDecl.ref;
+        if (!typDecl) {
+            throw new TCError(
+                "Unable to resolve primitive type reference of maybe type when decoding annotation",
+            );
+        }
+        const baseType = decodePrimitiveType(typDecl);
+        return {
+            $type: "Maybe",
+            baseType,
+        };
     } else {
         // primitive
-
+        const typeDecl = ta.primTypeDecl.ref;
+        if (!typeDecl) {
+            throw new TCError(
+                "Unable to resolve primitive type reference when decoding annotation",
+            );
+        }
+        return decodePrimitiveType(typeDecl);
     }
 }
 
 /**
- * Typechecks a given node
- * @param node 
- * @returns 
+ * Decodes a primitive type into a language type
+ *
+ * @throws When an unrecognized primitive type is encountered (i.e. one we've not accounted for upfront here)
  */
-function tc(node: AstNode): TCResult {
+function decodePrimitiveType(td: AST.PrimitiveTypeDecl): LanguageType {
+    const typeName = td.name;
+    const type = typeEnv.types.get(typeName);
+    if (type) {
+        return type;
+    } else {
+        throw new TCError(`Unrecognized primitive type received '${typeName}'`);
+    }
+}
+
+function tc_LetDecl(ld: AST.LetDecl): LanguageType {
+    // retrieve the type annotation's declaration
+    const t1 = decodeAnnotation(ld.typeAnnotation);
+    const t2 = tc(ld.expr);
+
+    // ensure this types agree
+    expectType(ld, t1, t2);
+
+    return t1;
+}
+
+/**
+ * Typechecks a given node
+ * @param node
+ * @returns
+ */
+function tc(node: AstNode): LanguageType {
     const cached = typeEnv.computed.get(node);
     if (cached) {
         return cached;
@@ -282,11 +285,42 @@ function tc(node: AstNode): TCResult {
 }
 
 /**
+ * Type checking results returned to the caller
+ * TFPass: Good check
+ * TCFail: Outright failure
+ */
+export type TCResult = TCPass | TCFail;
+
+export function isPass(o: unknown): o is TCPass {
+    // rework as a prototype check
+    return o instanceof Object && !!(o as { type: unknown })["type"];
+}
+
+/**
+ * Resulting language type of a check
+ */
+export interface TCPass {
+    type: LanguageType;
+}
+
+/**
  * Type check this AST node according to our encoded rules
- * Doesn't reset the graph, so we can build upon previous type checking results
- * 
+ * Builds upon previous type checking results, weakly caching computed types wrt their nodes.
+ * A tc failure will unwind the check, and only return the failure.
+ * A tc error will throw an exception where we cannot proceed, such as for an checking a node type without an associated rule.
+ *
  * @throws When we encounter a node for which we don't have a registered rule to type check
  */
 export function typecheck(node: AstNode): TCResult {
-    return tc(node);
+    try {
+        return { type: tc(node) };
+    } catch (e) {
+        if (isFail(e)) {
+            // return as a failure here
+            return e;
+        } else {
+            // continue rethrowing for other cases
+            throw e;
+        }
+    }
 }
