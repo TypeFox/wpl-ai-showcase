@@ -126,6 +126,7 @@ const typeEnv: TypeEnv = {
         [AST.LiteralBool.$type, tc_LiteralBool as TCRule],
         [AST.LetDecl.$type, tc_LetDecl as TCRule],
         [AST.Call.$type, tc_Call as TCRule],
+        [AST.Ref.$type, tc_Ref as TCRule],
     ]),
 };
 
@@ -324,6 +325,29 @@ function tc_Call(call: AST.Call): LanguageType {
 
     // the call evaluates to the function's declared return type
     return decodeAnnotation(fnDecl.returnType);
+}
+
+/**
+ * Type check a reference to a variable or parameter.
+ * Resolves the referenced declaration (a LetDecl or ParamDecl) and yields
+ * its declared type from the corresponding annotation.
+ */
+function tc_Ref(ref: AST.Ref): LanguageType {
+    // resolve the referenced declaration
+    const decl = ref.ref.ref;
+    if (!decl) {
+        throw new TCError(
+            "Unable to resolve variable or parameter reference when type checking ref",
+        );
+    }
+
+    // both referenceable forms carry a type annotation, just under different props
+    // a bit of a shortcut
+    if (AST.isLetDecl(decl)) {
+        return decodeAnnotation(decl.typeAnnotation);
+    } else {
+        return decodeAnnotation(decl.typeName);
+    }
 }
 
 /**

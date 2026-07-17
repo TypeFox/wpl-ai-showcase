@@ -105,6 +105,46 @@ describe("Validating", () => {
             true,
         );
     });
+
+    test("check ref resolves to its declared type", async () => {
+        // y references x (Number); the declared types agree
+        const doc = await parse(
+            `
+            rule "Langium" when true {
+                let x: Number = 1
+                let y: Number = x
+            }
+
+            default {
+                done
+            }
+        `,
+            { validation: true },
+        );
+
+        const messages = getDiagnosticMessages(doc);
+        expect(messages).toEqual([]);
+    });
+
+    test("check ref type mismatch is reported", async () => {
+        // x is a Number, so it cannot satisfy a Bool annotation
+        const doc = await parse(
+            `
+            rule "Langium" when true {
+                let x: Number = 1
+                let y: Bool = x
+            }
+
+            default {
+                done
+            }
+        `,
+            { validation: true },
+        );
+
+        const messages = getDiagnosticMessages(doc);
+        expect(messages.some((m) => m.includes("TC LetDecl"))).toBe(true);
+    });
 });
 
 /**

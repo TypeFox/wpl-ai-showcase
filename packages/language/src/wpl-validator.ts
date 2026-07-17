@@ -81,7 +81,7 @@ export class WplValidator {
     checkLetDecl(ld: LetDecl, accept: ValidationAcceptor): void {
         const result = typecheck(ld);
         if (isFail(result)) {
-            accept("error", "TC LetDecl: " + result.error, {
+            accept("error", "Type Error on LetDecl: " + result.error, {
                 node: result.node,
             });
         }
