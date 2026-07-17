@@ -313,9 +313,22 @@ function decodePrimitiveType(td: AST.PrimitiveTypeDecl): LanguageType {
     }
 }
 
+/**
+ * Asserts the given language type is non-void (such as for let decls, and call args)
+ *
+ * @throws When a void type is given
+ */
+function assertNonVoid(node: AstNode, lt: LanguageType): void {
+    if (cmp(lt, PrimitiveTypes.Void)) {
+        throw fail(node, "Cannot create a value of type 'Void'");
+    }
+}
+
 function tc_LetDecl(ld: AST.LetDecl): LanguageType {
     // retrieve the type annotation's declaration
     const t1 = decodeAnnotation(ld.typeAnnotation);
+    assertNonVoid(ld.typeAnnotation, t1);
+
     const t2 = tc(ld.expr);
 
     // ensure this types agree
@@ -353,6 +366,7 @@ function tc_Call(call: AST.Call): LanguageType {
         const arg = call.args[i];
         const paramType = decodeAnnotation(param.typeName);
         const argType = tc(arg.value);
+        assertNonVoid(arg.value, argType);
         expectType(arg, paramType, argType);
     }
 

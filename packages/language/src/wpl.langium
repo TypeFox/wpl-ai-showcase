@@ -143,7 +143,9 @@ infix BinExpr on PrimaryExpr:
     right assoc '^'
     > '*' | '/'
     > '+' | '-'
-    > '==' | '!=' | '>=' | '<=' | '<' | '>' | 'and' | 'or';
+    > '>=' | '<=' | '<' | '>'
+    > '==' | '!='
+    > 'and' | 'or';
 
 PrimaryExpr infers Expr:
     '(' expr=Expr ')' |
