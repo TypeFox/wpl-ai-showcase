@@ -377,11 +377,36 @@ export interface WorkflowEvent {
     readonly phase: WorkflowPhaseName;
 }
 
+/** Severity of a {@link LogEvent} — `error` surfaces failures, `info` progress. */
+export type LogLevel = "info" | "warn" | "error";
+
+/**
+ * A `log` event: a human-readable observability line pushed on the subscribe
+ * stream as the six-step workflow runs (LLM request/response timing, tool calls,
+ * diagnostics, apply outcome). The UI appends these to a scrolling activity feed
+ * so a stalling pass is visible; the same lines are printed to the harness
+ * stdout. Purely informational — it does NOT drive the auto-switch (that is the
+ * phase contract of {@link WorkflowEvent}, ADR-0025), so adding or reshaping log
+ * lines never changes UI control flow.
+ */
+export interface LogEvent {
+    readonly kind: "log";
+    /** Severity, for styling and filtering in the feed. */
+    readonly level: LogLevel;
+    /** Wall-clock time the line was emitted, in epoch milliseconds. */
+    readonly at: number;
+    /** The one-line human-readable message. */
+    readonly message: string;
+    /** Optional extra structured detail, already stringified for display. */
+    readonly detail?: string;
+}
+
 /**
  * A server→client event payload (the `subscribe` stream). A discriminated union
- * on `kind`: `tick` carries sim state; `workflow` carries a phase transition.
+ * on `kind`: `tick` carries sim state; `workflow` carries a phase transition;
+ * `log` carries an observability line for the activity feed and stdout.
  */
-export type HarnessEvent = TickEvent | WorkflowEvent;
+export type HarnessEvent = TickEvent | WorkflowEvent | LogEvent;
 
 /** A client→server request envelope, correlated by `id`. */
 export interface RpcRequest {

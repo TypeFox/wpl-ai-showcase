@@ -13,6 +13,7 @@ import {
 } from "wpl-harness-client";
 import type {
     HarnessState,
+    LogEvent,
     RequestImprovementParams,
     ScenarioConfig,
     SpeedConfig,
@@ -52,6 +53,11 @@ export interface HarnessContextValue {
     readonly state: HarnessState | undefined;
     /** The latest pushed workflow phase, or null before any pass runs. */
     readonly phase: WorkflowPhaseName | null;
+    /**
+     * The observability lines pushed during improvement passes, oldest first.
+     * Feeds the left-panel activity feed so a stalling pass is visible.
+     */
+    readonly logs: readonly LogEvent[];
     /** The most recent completed improvement pass, or null before any pass. */
     readonly lastResult: WireWorkflowResult | null;
     start(): void;
@@ -78,6 +84,9 @@ export interface HarnessContextValue {
 
 const HarnessContext = createContext<HarnessContextValue | null>(null);
 
+/** Cap on the activity feed so a long session cannot grow it without bound. */
+const MAX_FEED_LINES = 200;
+
 /**
  * Provides the shared harness client to the renderer shell. Opens exactly one
  * WebSocket client for its lifetime, subscribes to the event stream, keeps a
@@ -95,6 +104,7 @@ export function HarnessProvider({
     const [window, setWindow] = useState<TickWindow | undefined>(undefined);
     const [state, setState] = useState<HarnessState | undefined>(undefined);
     const [phase, setPhase] = useState<WorkflowPhaseName | null>(null);
+    const [logs, setLogs] = useState<readonly LogEvent[]>([]);
     const [lastResult, setLastResult] = useState<WireWorkflowResult | null>(
         null,
     );
@@ -129,6 +139,12 @@ export function HarnessProvider({
             }
             if (event.kind === "workflow") {
                 setPhase(event.phase);
+                return;
+            }
+            if (event.kind === "log") {
+                // append to the activity feed, capped so a long session can't
+                // grow the feed without bound.
+                setLogs((prev) => [...prev, event].slice(-MAX_FEED_LINES));
             }
         });
         return () => {
@@ -151,6 +167,7 @@ export function HarnessProvider({
             window,
             state,
             phase,
+            logs,
             lastResult,
             start: () => {
                 void clientRef.current?.startRun().then(applyState);
@@ -175,12 +192,15 @@ export function HarnessProvider({
                 if (client === null) {
                     throw new Error("harness client is not connected");
                 }
+                // start each pass with a fresh feed so the lines shown always
+                // belong to the pass in flight.
+                setLogs([]);
                 const result = await client.requestImprovement(params);
                 setLastResult(result);
                 return result;
             },
         };
-    }, [status, url, running, window, state, phase, lastResult]);
+    }, [status, url, running, window, state, phase, logs, lastResult]);
 
     return (
         <HarnessContext.Provider value={value}>

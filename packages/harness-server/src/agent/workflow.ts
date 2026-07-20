@@ -59,6 +59,25 @@ export type WorkflowPhase =
 /** Sink for workflow phase transitions (ADR-0025). Server wires it to the wire. */
 export type PhaseListener = (phase: WorkflowPhase) => void;
 
+/** Severity of a {@link WorkflowLog}. Mirrors the protocol's `LogLevel`. */
+export type WorkflowLogLevel = "info" | "warn" | "error";
+
+/** One observability line emitted as the workflow runs. */
+export interface WorkflowLog {
+    readonly level: WorkflowLogLevel;
+    /** The one-line human-readable message. */
+    readonly message: string;
+    /** Optional extra detail (already stringified for display). */
+    readonly detail?: string;
+}
+
+/**
+ * Sink for observability lines emitted throughout the pass. Kept as a plain
+ * callback so `agent/` imports nothing from the protocol or DOM (ADR-0017); the
+ * session wires it to both stdout and the `log` event stream.
+ */
+export type LogListener = (log: WorkflowLog) => void;
+
 /** Configuration for one six-step workflow pass. */
 export interface WorkflowConfig {
     /** The Claude model id for the plan step (ADR-0012: latest Opus-tier). */
@@ -76,6 +95,13 @@ export interface WorkflowConfig {
      * protocol or DOM (ADR-0017).
      */
     readonly onPhase?: PhaseListener;
+    /**
+     * Optional observability sink. Called with a human-readable line at every
+     * meaningful milestone (LLM request/response timing, tool calls, diagnostics,
+     * apply outcome) so a stalling pass is visible in the feed and on stdout.
+     * Purely informational — it never affects control flow.
+     */
+    readonly onLog?: LogListener;
 }
 
 /** The outcome of the step-3 plan / self-correction sub-loop. */
@@ -137,13 +163,31 @@ export async function runWorkflow(
     config: WorkflowConfig,
 ): Promise<WorkflowResult> {
     const horizonTicks = config.horizonTicks ?? DEFAULT_HORIZON_TICKS;
-    const emit = (phase: WorkflowPhase): void => config.onPhase?.(phase);
+    const log = (
+        level: WorkflowLogLevel,
+        message: string,
+        detail?: string,
+    ): void =>
+        config.onLog?.({ level, message, ...(detail ? { detail } : {}) });
+    // emit a phase and log the transition on one line so the feed and stdout
+    // both mark each step boundary.
+    const emit = (phase: WorkflowPhase): void => {
+        config.onPhase?.(phase);
+        log("info", `phase → ${phase}`);
+    };
+
+    log("info", `requestImprovement: "${request}"`);
 
     // step 1 — observe (only meaningful if the sim is actually running).
     emit("observing");
-    const before = ctx.session.isRunning()
-        ? ctx.session.getTelemetry().summary()
-        : null;
+    const running = ctx.session.isRunning();
+    const before = running ? ctx.session.getTelemetry().summary() : null;
+    log(
+        "info",
+        running
+            ? "observed 'before' telemetry"
+            : "sim not running — no 'before' telemetry",
+    );
 
     // step 2 — read the current working draft (the tool reads ctx.draft).
     const readResult = await executeTool(ctx, "readPolicy", {});
@@ -160,13 +204,23 @@ export async function runWorkflow(
         maxPlanTries: config.maxPlanTries ?? DEFAULT_MAX_PLAN_TRIES,
         maxTokens: config.maxTokens ?? DEFAULT_MAX_TOKENS,
         onPhase: config.onPhase,
+        onLog: config.onLog,
     });
+    log(
+        "info",
+        `plan done: ${plan.toolCalls.length} tool call(s), ${plan.tries} fix attempt(s), diagnostics ${plan.diagnosticsCleared ? "clear" : "NOT clear"}`,
+    );
 
     // step 4 + 5 — apply (compiler-gated) and wait for it to land.
     emit("applying");
     const apply = await ctx.session.applyPolicy({ dsl: ctx.draft.source });
     if (!apply.ok) {
         // a blocked apply is terminal for this pass (ADR-0025 `reported`).
+        log(
+            "error",
+            `apply BLOCKED by compiler: ${apply.diagnostics.length} diagnostic(s)`,
+            apply.diagnostics.map((d) => d.message).join("\n"),
+        );
         emit("reported");
         // the compile gate rejected the draft: the previous policy keeps running
         // (ADR-0015). Report before + why the apply was blocked; no restart.
@@ -182,6 +236,8 @@ export async function runWorkflow(
         };
     }
 
+    log("info", "apply ok — policy installed");
+
     // step 6 — restart on the same seed, advance the horizon, observe the after.
     emit("running");
     ctx.session.restartRun();
@@ -189,6 +245,7 @@ export async function runWorkflow(
         ctx.session.tickOnce();
     }
     const after = ctx.session.getTelemetry().summary();
+    log("info", `advanced ${horizonTicks} ticks; observed 'after' telemetry`);
 
     emit("reported");
     return {
@@ -210,6 +267,8 @@ interface PlanStepBounds {
     readonly maxTokens: number;
     /** Phase sink; the sub-loop emits `editing` on the first writePolicy. */
     readonly onPhase?: PhaseListener;
+    /** Observability sink; the sub-loop logs each LLM turn and tool call. */
+    readonly onLog?: LogListener;
 }
 
 /**
@@ -245,6 +304,13 @@ async function runPlanStep(
             : `Current telemetry (factual symptoms only):\n${JSON.stringify(before, null, 2)}`;
     const task = `${request}\n\n${observed}\n\nThe current policy is:\n\n${policyBefore}\n\nReason about what to change, then call writePolicy with the full revised policy. After each writePolicy you will receive real diagnostics; if there are errors, fix them and write again. When the policy is clean and you are satisfied, stop and briefly explain your change.`;
 
+    const log = (
+        level: WorkflowLogLevel,
+        message: string,
+        detail?: string,
+    ): void =>
+        bounds.onLog?.({ level, message, ...(detail ? { detail } : {}) });
+
     const messages: MessageParam[] = [{ role: "user", content: task }];
     const toolCalls: string[] = [];
     let tries = 0;
@@ -256,6 +322,11 @@ async function runPlanStep(
         iteration < PLAN_LOOP_ITERATION_CAP;
         iteration += 1
     ) {
+        log(
+            "info",
+            `llm.request turn ${iteration + 1}/${PLAN_LOOP_ITERATION_CAP} model=${bounds.model} maxTokens=${bounds.maxTokens} — awaiting Claude…`,
+        );
+        const startedAt = Date.now();
         const response = await client.messages.create({
             model: bounds.model,
             max_tokens: bounds.maxTokens,
@@ -263,6 +334,14 @@ async function runPlanStep(
             tools: planTools,
             messages,
         });
+        const elapsedMs = Date.now() - startedAt;
+        const responseToolNames = response.content
+            .filter((block) => block.type === "tool_use")
+            .map((block) => block.name);
+        log(
+            "info",
+            `llm.response ${(elapsedMs / 1000).toFixed(1)}s stop=${response.stop_reason ?? "?"} in=${response.usage?.input_tokens ?? "?"}tok out=${response.usage?.output_tokens ?? "?"}tok tools=[${responseToolNames.join(", ")}]`,
+        );
         messages.push({ role: "assistant", content: response.content });
 
         const toolUses = response.content.filter(
@@ -271,6 +350,10 @@ async function runPlanStep(
         if (response.stop_reason !== "tool_use" || toolUses.length === 0) {
             // the model is satisfied: refresh diagnostics for an accurate report.
             lastDiagnostics = await currentDiagnostics(ctx);
+            log(
+                "info",
+                `plan loop ended — model satisfied (draft diagnostics ${lastDiagnostics.length === 0 ? "clear" : `= ${lastDiagnostics.length}`})`,
+            );
             return {
                 finalText: collectText(response),
                 toolCalls,
@@ -290,12 +373,20 @@ async function runPlanStep(
                 // first write → the AI is editing: flip the UI to the editor.
                 if (!emittedEditing) {
                     bounds.onPhase?.("editing");
+                    log("info", "phase → editing");
                     emittedEditing = true;
                 }
                 // app auto-runs diagnostics after every write and folds them in.
                 lastDiagnostics = await currentDiagnostics(ctx);
                 if (lastDiagnostics.length > 0) {
                     tries += 1;
+                    log(
+                        "warn",
+                        `writePolicy → ${lastDiagnostics.length} diagnostic(s) (fix attempt ${tries}/${bounds.maxPlanTries})`,
+                        lastDiagnostics.map((d) => d.message).join("\n"),
+                    );
+                } else {
+                    log("info", "writePolicy → clean (no diagnostics)");
                 }
                 toolResults.push({
                     type: "tool_result",
@@ -308,6 +399,11 @@ async function runPlanStep(
                 continue;
             }
 
+            log(
+                result.ok ? "info" : "warn",
+                `tool ${toolUse.name} → ${result.ok ? "ok" : "error"}`,
+                result.ok ? undefined : result.error,
+            );
             toolResults.push({
                 type: "tool_result",
                 tool_use_id: toolUse.id,
@@ -321,6 +417,10 @@ async function runPlanStep(
 
         // try-bound: stop re-fixing once the erroring-write budget is spent.
         if (tries >= bounds.maxPlanTries && lastDiagnostics.length > 0) {
+            log(
+                "warn",
+                `plan loop stopped — fix budget exhausted (${tries}/${bounds.maxPlanTries}) with ${lastDiagnostics.length} diagnostic(s) remaining`,
+            );
             return {
                 finalText: "",
                 toolCalls,
@@ -332,6 +432,10 @@ async function runPlanStep(
     }
 
     lastDiagnostics = await currentDiagnostics(ctx);
+    log(
+        "warn",
+        `plan loop hit iteration cap (${PLAN_LOOP_ITERATION_CAP} turns) — draft diagnostics ${lastDiagnostics.length === 0 ? "clear" : `= ${lastDiagnostics.length}`}`,
+    );
     return {
         finalText: "",
         toolCalls,

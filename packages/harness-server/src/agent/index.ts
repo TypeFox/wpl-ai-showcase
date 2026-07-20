@@ -14,9 +14,12 @@ export { DOC_TOPICS, lookupDocumentation } from "./docs.js";
 export type { DocLookup, DocTopic } from "./docs.js";
 export { runWorkflow } from "./workflow.js";
 export type {
+    LogListener,
     PhaseListener,
     PlanStepResult,
     WorkflowConfig,
+    WorkflowLog,
+    WorkflowLogLevel,
     WorkflowPhase,
     WorkflowResult,
 } from "./workflow.js";

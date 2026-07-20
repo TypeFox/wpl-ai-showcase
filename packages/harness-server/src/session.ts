@@ -4,6 +4,7 @@ import {
     createAgentContext,
     type MessagesClient,
     runWorkflow,
+    type WorkflowLog,
     type WorkflowResult,
 } from "./agent/index.js";
 import { compileDefaultPolicy, PolicyCompiler } from "./apply.js";
@@ -201,6 +202,30 @@ export class HarnessSession {
         return runWorkflow(this.client, ctx, params.request, {
             model: PLAN_MODEL,
             onPhase: (phase) => this.emit({ kind: "workflow", phase }),
+            onLog: (log) => this.logWorkflow(log),
+        });
+    }
+
+    /**
+     * Fan a workflow observability line out to both the harness stdout (so an
+     * operator watching the server sees the pass unfold and can spot a stall)
+     * and the `log` event stream (so the UI activity feed shows the same lines).
+     * Always-on: there is no debug gate — a stalling pass with no output is the
+     * failure mode this exists to prevent.
+     *
+     * @param log the level/message/detail line emitted by the workflow
+     */
+    private logWorkflow(log: WorkflowLog): void {
+        const stream = log.level === "error" ? console.error : console.log;
+        stream(
+            `[harness] ${log.message}${log.detail ? `\n${indent(log.detail)}` : ""}`,
+        );
+        this.emit({
+            kind: "log",
+            level: log.level,
+            at: Date.now(),
+            message: log.message,
+            ...(log.detail ? { detail: log.detail } : {}),
         });
     }
 
@@ -497,4 +522,12 @@ export class HarnessSession {
                 };
         }
     }
+}
+
+/** Indent each line of a multi-line detail block under its stdout log line. */
+function indent(text: string): string {
+    return text
+        .split("\n")
+        .map((line) => `           ${line}`)
+        .join("\n");
 }

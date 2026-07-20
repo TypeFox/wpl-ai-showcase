@@ -6,6 +6,7 @@ import { useState } from "react";
 import { useHarness } from "../harness/HarnessProvider";
 import { usePolicySource } from "../shell/policySource";
 import { ConnectionStatus } from "./ConnectionStatus";
+import { WorkflowLog } from "./WorkflowLog";
 import { WorkflowReport } from "./WorkflowReport";
 
 /** Human-readable label per workflow phase (matches the six-step workflow). */
@@ -23,7 +24,7 @@ const PHASE_LABEL: Record<string, string> = {
  * current workflow phase, and the before/after findings report (ADR-0025).
  */
 export function LeftPanel(): React.JSX.Element {
-    const { phase, lastResult, requestImprovement } = useHarness();
+    const { phase, logs, lastResult, requestImprovement } = useHarness();
     const { policySource, setPolicySource } = usePolicySource();
     const [request, setRequest] = useState("");
     const [submitting, setSubmitting] = useState(false);
@@ -124,6 +125,7 @@ export function LeftPanel(): React.JSX.Element {
                         {PHASE_LABEL[phase] ?? phase}
                     </p>
                 )}
+                <WorkflowLog logs={logs} />
                 {lastResult !== null ? (
                     <WorkflowReport result={lastResult} />
                 ) : null}
