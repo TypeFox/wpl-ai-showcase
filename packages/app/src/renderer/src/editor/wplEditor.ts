@@ -149,11 +149,15 @@ function ensurePlatform(): Promise<void> {
  *
  * @param container the DOM element to mount the editor into.
  * @param initialText the policy text to open with.
+ * @param onChange called with the full editor text on every edit, so the shared
+ * working-draft source can track it (the left panel's "ask the agent" input
+ * reads that draft — 48a.4). Omit for a read-only mount.
  * @returns a handle whose `dispose` tears down just this editor instance.
  */
 export async function startWplEditor(
     container: HTMLElement,
     initialText: string,
+    onChange?: (text: string) => void,
 ): Promise<WplEditorHandle> {
     await ensurePlatform();
 
@@ -168,6 +172,16 @@ export async function startWplEditor(
 
     const editorApp = new EditorApp(editorAppConfig);
     await editorApp.start(container);
+
+    // forward the modified-model text upward on every edit; `modified` is the
+    // single editable model in this mount (there is no diff/original side).
+    if (onChange) {
+        editorApp.registerOnTextChangedCallback((changes) => {
+            if (changes.modified !== undefined) {
+                onChange(changes.modified);
+            }
+        });
+    }
 
     return {
         dispose: async () => {

@@ -300,3 +300,60 @@ body {
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
 }
+
+/* the "ask the agent" input in the left AI panel: a multi-line request box
+   plus submit that fires one scripted six-step pass (48a.4). */
+.ask-agent {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 12px;
+}
+
+.ask-agent-input {
+    resize: vertical;
+    padding: 8px;
+    font-family: inherit;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--text);
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+}
+
+.ask-agent-input:focus {
+    outline: none;
+    border-color: var(--accent);
+}
+
+.ask-agent-input:disabled {
+    opacity: 0.5;
+}
+
+.ask-agent-submit {
+    align-self: flex-start;
+    padding: 6px 16px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text);
+    background: var(--accent);
+    border: 1px solid var(--accent);
+    border-radius: 8px;
+    cursor: pointer;
+}
+
+.ask-agent-submit:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+.ask-agent-submit:not(:disabled):hover {
+    filter: brightness(1.1);
+}
+
+.ask-agent-error {
+    margin: 0;
+    font-size: 12px;
+    color: #f5764c;
+}

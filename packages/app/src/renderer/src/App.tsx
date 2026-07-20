@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { LeftPanel } from "./components/LeftPanel";
 import { TabbedSurface } from "./components/TabbedSurface";
 import { HarnessProvider, useHarness } from "./harness/HarnessProvider";
+import { PolicyProvider } from "./shell/policySource";
 import { DEFAULT_TAB, type RightTab, tabForPhase } from "./shell/tabState";
 
 /**
@@ -45,7 +46,9 @@ function Shell(): React.JSX.Element {
 export function App(): React.JSX.Element {
     return (
         <HarnessProvider>
-            <Shell />
+            <PolicyProvider>
+                <Shell />
+            </PolicyProvider>
         </HarnessProvider>
     );
 }

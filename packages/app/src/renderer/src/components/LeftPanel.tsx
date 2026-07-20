@@ -2,7 +2,9 @@
 // asks the agent for changes and watches the scripted workflow run. It shows
 // the live connection, the current workflow phase, and the before/after
 // findings report from the most recent improvement pass (ADR-0025).
+import { useState } from "react";
 import { useHarness } from "../harness/HarnessProvider";
+import { usePolicySource } from "../shell/policySource";
 import { ConnectionStatus } from "./ConnectionStatus";
 import { WorkflowReport } from "./WorkflowReport";
 
@@ -21,7 +23,45 @@ const PHASE_LABEL: Record<string, string> = {
  * current workflow phase, and the before/after findings report (ADR-0025).
  */
 export function LeftPanel(): React.JSX.Element {
-    const { phase, lastResult } = useHarness();
+    const { phase, lastResult, requestImprovement } = useHarness();
+    const { policySource } = usePolicySource();
+    const [request, setRequest] = useState("");
+    const [submitting, setSubmitting] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+
+    const trimmed = request.trim();
+    const canSubmit = trimmed.length > 0 && !submitting;
+
+    // fire one scripted six-step pass against the live editor draft (48a.4).
+    // one pass at a time: the input is locked while a pass runs, and the
+    // request is cleared only on success so a failed pass can be retried.
+    const submit = async (): Promise<void> => {
+        if (!canSubmit) {
+            return;
+        }
+        setSubmitting(true);
+        setError(null);
+        try {
+            await requestImprovement({
+                request: trimmed,
+                policySource,
+            });
+            setRequest("");
+        } catch (cause) {
+            setError(cause instanceof Error ? cause.message : String(cause));
+        } finally {
+            setSubmitting(false);
+        }
+    };
+
+    // Cmd/Ctrl+Enter submits; plain Enter inserts a newline (multi-line input).
+    const onKeyDown = (event: React.KeyboardEvent): void => {
+        if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+            event.preventDefault();
+            void submit();
+        }
+    };
+
     return (
         <aside className="left-panel" data-testid="left-panel">
             <h1 className="left-panel-title">Warehouse Robotics Sim</h1>
@@ -31,6 +71,38 @@ export function LeftPanel(): React.JSX.Element {
             </section>
             <section className="left-panel-section">
                 <h2>AI Workflow</h2>
+                <form
+                    className="ask-agent"
+                    data-testid="ask-agent"
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        void submit();
+                    }}
+                >
+                    <textarea
+                        className="ask-agent-input"
+                        data-testid="ask-agent-input"
+                        placeholder="Ask the agent to improve the policy — e.g. “improve delivery”"
+                        rows={3}
+                        value={request}
+                        disabled={submitting}
+                        onChange={(event) => setRequest(event.target.value)}
+                        onKeyDown={onKeyDown}
+                    />
+                    <button
+                        type="submit"
+                        className="ask-agent-submit"
+                        data-testid="ask-agent-submit"
+                        disabled={!canSubmit}
+                    >
+                        {submitting ? "Running…" : "Ask the agent"}
+                    </button>
+                    {error !== null ? (
+                        <p className="ask-agent-error" role="alert">
+                            {error}
+                        </p>
+                    ) : null}
+                </form>
                 {phase === null ? (
                     <p className="placeholder">
                         Ask the agent to improve the policy — the scripted
