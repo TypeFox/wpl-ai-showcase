@@ -36,6 +36,7 @@
         "test": "vitest run"
     },
     "dependencies": {
+        "wpl-language": "0.0.1",
         "ws": "~8.18.0"
     },
     "devDependencies": {

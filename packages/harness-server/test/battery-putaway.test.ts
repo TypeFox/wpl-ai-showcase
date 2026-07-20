@@ -4,6 +4,7 @@ import {
     DEFAULT_STORAGE_CAPACITY,
     GridSim,
 } from "../src/sim.js";
+import { makeDefaultSim } from "./helpers/default-sim.js";
 
 // these tests cover the Sim 2b slice: the battery economy (drain per tick,
 // scarce chargers, seek/charge/return, dead-as-obstacle) and the put-away flow
@@ -39,10 +40,10 @@ describe("GridSim battery economy", () => {
         expect(state.chargers.length).toBeLessThan(state.robots.length);
     });
 
-    it("recharges a low-battery robot back up once it reaches a charger", () => {
+    it("recharges a low-battery robot back up once it reaches a charger", async () => {
         // a brisk drain forces robots to the chargers early; over a long run the
-        // built-in behavior must lift some robot's battery back up (charging).
-        const sim = new GridSim({
+        // default policy must lift some robot's battery back up (charging).
+        const sim = await makeDefaultSim({
             width: 24,
             height: 24,
             robotCount: 8,
@@ -117,8 +118,8 @@ describe("GridSim put-away flow", () => {
         expect(sawInbound).toBe(true);
     });
 
-    it("stores inbound items into containers (put-away increases stored stock)", () => {
-        const sim = new GridSim({
+    it("stores inbound items into containers (put-away increases stored stock)", async () => {
+        const sim = await makeDefaultSim({
             width: 24,
             height: 24,
             robotCount: 8,
@@ -127,7 +128,7 @@ describe("GridSim put-away flow", () => {
         for (let t = 0; t < 1500; t += 1) {
             sim.step();
         }
-        // the built-in put-away flow should have stored at least one item.
+        // the default put-away flow should have stored at least one item.
         expect(sim.snapshot().putAway).toBeGreaterThan(0);
     });
 
@@ -158,8 +159,12 @@ describe("GridSim put-away flow", () => {
 });
 
 describe("GridSim contention (both flows on the same robots)", () => {
-    it("runs both fulfillment and put-away without breaking the sim invariants", () => {
-        const sim = new GridSim({ width: 24, height: 24, robotCount: 8 });
+    it("runs both fulfillment and put-away without breaking the sim invariants", async () => {
+        const sim = await makeDefaultSim({
+            width: 24,
+            height: 24,
+            robotCount: 8,
+        });
         for (let t = 0; t < 1200; t += 1) {
             sim.step();
             const robots = sim.snapshot().robots;

@@ -1,5 +1,9 @@
+import type { IrPolicy } from "wpl-language";
+import { compileDefaultPolicy, PolicyCompiler } from "./apply.js";
 import {
     RPC_METHOD_NOT_FOUND,
+    type ApplyPolicyParams,
+    type ApplyPolicyResult,
     type HarnessEvent,
     type HarnessState,
     type RpcRequest,
@@ -47,8 +51,63 @@ export class HarnessSession {
      * this value each frame so motion stays in sync with the new cadence.
      */
     private tickIntervalMs = DEFAULT_TICK_INTERVAL_MS;
-    private sim = new GridSim({ seed: this.seed });
+    /**
+     * The last-good compiled strategy (ADR-0024). Installed into every sim this
+     * session builds so behavior survives sim rebuilds (start/restart/reset/
+     * scenario/reseed). Undefined until {@link init} compiles the shipped default;
+     * a failed {@link applyPolicy} leaves this untouched (last-good stays live).
+     */
+    private strategy: IrPolicy | undefined;
+    /** Compiles WPL text to a strategy artifact; reused across every apply. */
+    private readonly compiler = new PolicyCompiler();
+    private sim = this.buildSim();
     private readonly listeners = new Set<EventListener>();
+
+    /**
+     * Build a fresh sim on the pinned seed and current scenario, then install
+     * the current strategy into it. Every sim rebuild in this session routes
+     * through here so the live strategy is never dropped on a rebuild — the one
+     * place that guarantees policy survives start/restart/reset/scenario/reseed.
+     *
+     * @returns the newly built sim with the current strategy installed
+     */
+    private buildSim(): GridSim {
+        const sim = new GridSim({ seed: this.seed, ...this.scenario });
+        sim.setStrategy(this.strategy);
+        return sim;
+    }
+
+    /**
+     * Compile and install the shipped default policy so the sim has behavior from
+     * the first tick (acceptance: default loads at startup, sim already running).
+     * Async because compilation runs the Langium services; the server awaits this
+     * before accepting connections. Idempotent-safe to await once per session.
+     *
+     * @throws Error if the shipped default fails to compile (a build-time bug)
+     */
+    async init(): Promise<void> {
+        this.strategy = await compileDefaultPolicy();
+        this.sim.setStrategy(this.strategy);
+    }
+
+    /**
+     * Compile and install a new policy (ADR-0024). On success the compiled
+     * strategy becomes the last-good and is installed live into the current sim.
+     * On failure the last-good strategy stays live and the diagnostics explain
+     * what blocked the apply — the sim never crashes on a bad policy (ADR-0015).
+     *
+     * @param params the WPL policy source to apply
+     * @returns ok on success, or the diagnostics that blocked the apply
+     */
+    async applyPolicy(params: ApplyPolicyParams): Promise<ApplyPolicyResult> {
+        const result = await this.compiler.apply(params.dsl);
+        if (!result.ok) {
+            return { ok: false, diagnostics: result.diagnostics };
+        }
+        this.strategy = result.strategy;
+        this.sim.setStrategy(this.strategy);
+        return { ok: true };
+    }
 
     /** @returns the current state snapshot, merging run status over the sim frame. */
     getState(): HarnessState {
@@ -107,7 +166,7 @@ export class HarnessSession {
         if (this.status !== "stopped") {
             this.runCounter += 1;
             this.runId = `run-${this.runCounter}`;
-            this.sim = new GridSim({ seed: this.seed, ...this.scenario });
+            this.sim = this.buildSim();
         }
         this.status = "running";
         return this.getState();
@@ -127,7 +186,7 @@ export class HarnessSession {
     restartRun(): HarnessState {
         this.runCounter += 1;
         this.runId = `run-${this.runCounter}`;
-        this.sim = new GridSim({ seed: this.seed, ...this.scenario });
+        this.sim = this.buildSim();
         this.status = "running";
         return this.getState();
     }
@@ -145,7 +204,7 @@ export class HarnessSession {
     resetToIdle(): HarnessState {
         this.status = "idle";
         this.runId = undefined;
-        this.sim = new GridSim({ seed: this.seed, ...this.scenario });
+        this.sim = this.buildSim();
         return this.getState();
     }
 
@@ -161,7 +220,7 @@ export class HarnessSession {
         this.scenario = { ...this.scenario, ...config };
         // rebuild the idle sim so getState reflects the new dials before a start.
         if (this.status === "idle") {
-            this.sim = new GridSim({ seed: this.seed, ...this.scenario });
+            this.sim = this.buildSim();
         }
         return this.getState();
     }
@@ -203,7 +262,7 @@ export class HarnessSession {
         // rebuild the idle sim so the new workload is visible immediately; a
         // running/paused sim keeps its frame until the next restart.
         if (this.status === "idle") {
-            this.sim = new GridSim({ seed: this.seed, ...this.scenario });
+            this.sim = this.buildSim();
         }
         return this.getState();
     }
@@ -266,10 +325,13 @@ export class HarnessSession {
      * here; the actual stream wiring is the transport's responsibility (it calls
      * {@link addEventListener}). No socket is touched in this method.
      *
+     * Async because `applyPolicy` runs the Langium compile pipeline; the other
+     * verbs resolve immediately.
+     *
      * @param request the parsed request envelope
      * @returns the response to send back to the caller
      */
-    dispatch(request: RpcRequest): RpcResponse {
+    async dispatch(request: RpcRequest): Promise<RpcResponse> {
         switch (request.method) {
             case "getState":
                 return { id: request.id, result: this.getState() };
@@ -295,6 +357,15 @@ export class HarnessSession {
                 };
             case "reseed":
                 return { id: request.id, result: this.reseed() };
+            case "applyPolicy":
+                return {
+                    id: request.id,
+                    result: await this.applyPolicy(
+                        (request.params as ApplyPolicyParams | undefined) ?? {
+                            dsl: "",
+                        },
+                    ),
+                };
             case "subscribe":
                 // acknowledge; the transport attaches the listener and streams events.
                 return {

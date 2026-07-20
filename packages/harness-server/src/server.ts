@@ -54,6 +54,23 @@ export function startHarnessServer(
             let unsubscribe: (() => void) | undefined;
             let tickTimer: ReturnType<typeof setInterval> | undefined;
 
+            // compile+install the shipped default so the sim has behavior from
+            // the first tick (ADR-0024). Queue incoming frames until init settles
+            // so an early request never races the default install; on failure the
+            // socket is torn down (a broken shipped default is a build-time bug).
+            let ready: Promise<void> = session.init().catch((err: unknown) => {
+                socket.send(
+                    encode({
+                        id: "",
+                        error: {
+                            code: -32000,
+                            message: `harness init failed: ${String(err)}`,
+                        },
+                    }),
+                );
+                socket.terminate();
+            });
+
             // stop the per-connection tick loop if it is running.
             const stopTicking = (): void => {
                 if (tickTimer !== undefined) {
@@ -108,32 +125,44 @@ export function startHarnessServer(
                     });
                 }
 
-                socket.send(encode(session.dispatch(message)));
+                // serialize handling behind `ready` (and behind the prior frame)
+                // so requests are answered in receive order and never before the
+                // default policy is installed. dispatch is async (applyPolicy runs
+                // the compile pipeline); the sync verbs resolve immediately.
+                ready = ready
+                    .then(() => session.dispatch(message))
+                    .then((response) => {
+                        socket.send(encode(response));
 
-                // startRun begins/resumes a run and restartRun tears down the
-                // current sim to start a fresh one; both (re)arm the tick loop,
-                // reading the session's current cadence. An immediate tick in
-                // startTicking proves the event path end-to-end without waiting
-                // a full interval.
-                if (
-                    message.method === "startRun" ||
-                    message.method === "restartRun"
-                ) {
-                    startTicking(true);
-                }
+                        // startRun begins/resumes a run and restartRun tears down
+                        // the current sim to start a fresh one; both (re)arm the
+                        // tick loop, reading the session's current cadence. An
+                        // immediate tick in startTicking proves the event path
+                        // end-to-end without waiting a full interval.
+                        if (
+                            message.method === "startRun" ||
+                            message.method === "restartRun"
+                        ) {
+                            startTicking(true);
+                        }
 
-                // setSpeed is a LIVE control: if a run is currently ticking,
-                // re-arm the timer at the new cadence so the sim changes pace
-                // immediately. Re-arm without an extra tick; when idle/paused
-                // there is no timer to re-arm — the interval applies on start.
-                if (message.method === "setSpeed" && tickTimer !== undefined) {
-                    startTicking(false);
-                }
+                        // setSpeed is a LIVE control: if a run is currently
+                        // ticking, re-arm the timer at the new cadence so the sim
+                        // changes pace immediately. Re-arm without an extra tick;
+                        // when idle/paused there is no timer to re-arm — the
+                        // interval applies on start.
+                        if (
+                            message.method === "setSpeed" &&
+                            tickTimer !== undefined
+                        ) {
+                            startTicking(false);
+                        }
 
-                // stopping halts the loop; the final frame stays readable.
-                if (message.method === "stopRun") {
-                    stopTicking();
-                }
+                        // stopping halts the loop; the final frame stays readable.
+                        if (message.method === "stopRun") {
+                            stopTicking();
+                        }
+                    });
             });
 
             socket.on("close", () => {

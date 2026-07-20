@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { GridSim } from "../src/sim.js";
+import { makeDefaultSim } from "./helpers/default-sim.js";
 
 // these tests cover the Sim 2a slice: fixed I/O topology, storage containers,
 // snapshot A* pathing, impassable robots, and the built-in fulfillment flow
@@ -76,17 +77,25 @@ describe("GridSim fulfillment flow", () => {
         }
     });
 
-    it("delivers orders end-to-end under the built-in behavior", () => {
-        const sim = new GridSim({ width: 24, height: 24, robotCount: 8 });
+    it("delivers orders end-to-end under the default policy", async () => {
+        const sim = await makeDefaultSim({
+            width: 24,
+            height: 24,
+            robotCount: 8,
+        });
         for (let t = 0; t < 1500; t += 1) {
             sim.step();
         }
-        // the built-in fulfillment flow should have completed some deliveries.
+        // the compiled default policy should have completed some deliveries.
         expect(sim.snapshot().delivered).toBeGreaterThan(0);
     });
 
-    it("robots carry an item between pickup and delivery", () => {
-        const sim = new GridSim({ width: 24, height: 24, robotCount: 8 });
+    it("robots carry an item between pickup and delivery", async () => {
+        const sim = await makeDefaultSim({
+            width: 24,
+            height: 24,
+            robotCount: 8,
+        });
         let sawCarrying = false;
         for (let t = 0; t < 1500 && !sawCarrying; t += 1) {
             sim.step();

@@ -1,5 +1,5 @@
 // the quantized-grid tick engine (ADR-0007, ADR-0008, ADR-0009). This is the
-// pure, transport-free core of the sim: a discrete 64x64 grid on which N
+// pure, transport-free core of the sim: a discrete MxM grid on which N
 // robots take exactly one action per tick. Robots evaluate SEQUENTIALLY in
 // index order 0->7 and each action COMMITS before the next robot evaluates, so
 // there are no claim races or move conflicts and the whole sim is deterministic
@@ -33,6 +33,16 @@
 //     behavior prioritizes survival, then fulfillment, then put-away.
 // Behavior is still hardcoded here; the slice proves the economy and contention,
 // not policy.
+
+import type { IrPolicy } from "wpl-language";
+import {
+    Maybe,
+    runPolicy,
+    type RobotContext,
+    type WplHandle,
+    type WplMaybe,
+    type WplValue,
+} from "./interpreter.js";
 
 /** The target robot count for the demo (ADR-0008: 8 robots, index order 0->7). */
 export const ROBOT_COUNT = 8;
@@ -408,6 +418,14 @@ export class GridSim {
     /** Cells that are permanently impassable (storage containers). */
     private readonly blocked: Set<string>;
 
+    /**
+     * The live compiled strategy the per-robot decision loop tree-walks each tick
+     * (ADR-0024). Swapped atomically by {@link setStrategy} on a successful apply;
+     * the last-good strategy stays live if an apply fails upstream. Held as a
+     * cached tree so the tick loop pays no compile cost.
+     */
+    private strategy: IrPolicy | undefined;
+
     constructor(options: GridSimOptions = {}) {
         const width = options.width ?? DEFAULT_GRID_SIZE;
         const height = options.height ?? DEFAULT_GRID_SIZE;
@@ -517,6 +535,18 @@ export class GridSim {
         };
     }
 
+    /**
+     * Swap the live strategy the per-robot loop executes (ADR-0024). The caller
+     * has already parsed, type-checked, and compiled the policy; this only
+     * installs the cached tree, so the swap is atomic and cheap. Passing
+     * `undefined` clears the strategy, leaving robots idle each tick.
+     *
+     * @param strategy the compiled strategy artifact, or undefined to clear it
+     */
+    setStrategy(strategy: IrPolicy | undefined): void {
+        this.strategy = strategy;
+    }
+
     /** @returns an immutable snapshot of the current discrete state. */
     snapshot(): SimSnapshot {
         return {
@@ -585,13 +615,16 @@ export class GridSim {
     }
 
     /**
-     * Run one robot's built-in behavior for a tick. Battery survival takes
-     * priority over everything: a robot draws down its battery each active tick,
-     * dies when it is exhausted (becoming a permanent obstacle), and abandons
-     * work to seek a scarce charger once it dips below {@link LOW_BATTERY_FRACTION}.
-     * Otherwise it services whichever flow it is assigned to — fulfillment first,
-     * then put-away — advancing one cell along its cached path and acting on
-     * arrival.
+     * Run one robot's decision for a tick by tree-walking the live strategy
+     * (ADR-0024). The hardcoded priority ladder is gone: which action a robot
+     * takes — seek a charger, fulfil an order, put an item away, or do nothing —
+     * is decided entirely by the compiled policy via {@link RobotContext}. Only
+     * the sim *primitives* remain here: dead robots never act; battery drains
+     * every tick a living robot evaluates and exhaustion kills it in place; with
+     * no strategy installed a robot simply holds position.
+     *
+     * Battery is drained BEFORE the policy runs so a robot cannot act on the tick
+     * it dies, matching the old ordering where drain preceded work.
      *
      * @param robot the robot to advance
      */
@@ -601,175 +634,520 @@ export class GridSim {
             return;
         }
 
-        // charging occupies the robot in place, spending tick-time to refill.
-        if (robot.activity === "charging") {
-            this.charge(robot);
-            return;
-        }
-
-        // low battery pre-empts work: drop any current job and head to a charger.
-        if (
-            robot.activity !== "toCharger" &&
-            robot.battery <= LOW_BATTERY_FRACTION * MAX_BATTERY
-        ) {
-            this.seekCharger(robot);
-        }
-
-        // every active tick costs battery; exhaustion kills the robot in place.
+        // every evaluated tick costs battery; exhaustion kills the robot in place
+        // before it can act (a survival primitive, not a policy decision).
         robot.battery = Math.max(0, robot.battery - this.batteryDrainPerTick);
         if (robot.battery <= 0) {
             this.die(robot);
             return;
         }
 
-        if (robot.activity === "idle") {
-            this.assignWork(robot);
-            if (robot.activity === "idle") {
-                // no work available; hold position this tick.
-                return;
-            }
-        }
-
-        if (robot.goal === undefined) {
+        // no strategy installed: hold position this tick.
+        if (this.strategy === undefined) {
             return;
         }
 
-        // arrived adjacent to the goal (pickup / dropoff / store / charger).
-        if (this.isAdjacentOrOn(robot, robot.goal)) {
-            this.actOnArrival(robot);
-            return;
-        }
-
-        this.advanceAlongPath(robot);
+        // the policy decides this robot's single action for the tick.
+        runPolicy(this.strategy, this.contextFor(robot));
     }
 
     /**
-     * Assign an idle robot the highest-priority available job. Fulfillment (an
-     * order whose color is in stock) wins over put-away (an inbound item to
-     * store) so orders drain first under contention; both draw from the same
-     * pool of robots. Claims are index-priority (robot 3 sees robot 2's claim,
-     * ADR-0008).
+     * Build the {@link RobotContext} seam for one robot (ADR-0024): the binding of
+     * every `@Library` builtin to a real sim operation. Queries read committed
+     * state and return plain values or a tagged {@link WplMaybe}; actions are
+     * immediate, precondition-guarded side-effects that reuse the existing
+     * pathing/arrival primitives and commit at most one effect per tick. The
+     * interpreter dispatches by name, so this is a single `call(fn, args)` switch.
      *
-     * @param robot the idle robot to assign work to
+     * @param robot the robot the policy is deciding for this tick
+     * @returns the context bound to that robot
      */
-    private assignWork(robot: Robot): void {
-        // fulfillment: claim an unclaimed order whose color is stocked.
-        for (const order of this.orders) {
-            if (order.claimedBy !== undefined) {
-                continue;
-            }
-            const container = this.findStock(order.color);
-            if (container === undefined) {
-                continue;
-            }
-            order.claimedBy = robot.id;
-            robot.orderId = order.id;
-            robot.activity = "toPickup";
-            this.setGoal(robot, { x: container.x, y: container.y });
-            return;
-        }
-
-        // put-away: claim an unclaimed inbound item if a container has room.
-        for (const item of this.inbound) {
-            if (item.claimedBy !== undefined) {
-                continue;
-            }
-            if (this.findRoom() === undefined) {
-                break;
-            }
-            item.claimedBy = robot.id;
-            robot.inboundId = item.id;
-            robot.activity = "toInput";
-            this.setGoal(robot, this.inputSlot);
-            return;
-        }
+    private contextFor(robot: Robot): RobotContext {
+        return {
+            call: (
+                fn: string,
+                args: readonly WplValue[],
+            ): WplValue | undefined => this.callBuiltin(robot, fn, args),
+        };
     }
 
     /**
-     * Act when a robot reaches its goal, dispatching on its current activity:
-     * pick up an ordered item, deliver it, collect an inbound item, store it, or
-     * settle onto a charger.
+     * Dispatch one builtin call for a robot. Actions return `undefined` (a `Void`
+     * result); queries return a value. Behavior mirrors the old hardcoded ladder
+     * step-for-step, now selected by the policy rather than by internal priority.
      *
-     * @param robot the robot that has arrived at its goal
+     * @param robot the acting robot
+     * @param fn the builtin's declared name
+     * @param args the evaluated arguments, in declaration order
      */
-    private actOnArrival(robot: Robot): void {
-        switch (robot.activity) {
-            case "toPickup":
-                this.arriveAtPickup(robot);
-                return;
-            case "toDropoff":
-                this.arriveAtDropoff(robot);
-                return;
-            case "toInput":
-                this.arriveAtInput(robot);
-                return;
-            case "toStore":
-                this.arriveAtStore(robot);
-                return;
-            case "toCharger":
-                this.arriveAtCharger(robot);
-                return;
+    private callBuiltin(
+        robot: Robot,
+        fn: string,
+        args: readonly WplValue[],
+    ): WplValue | undefined {
+        switch (fn) {
+            // ---- movement + location queries ----
+            case "goTo":
+                this.actGoTo(robot, targetArg(args[0]));
+                return undefined;
+            case "location":
+                return targetHandle(robot.x, robot.y);
+            case "distanceTo": {
+                const t = targetArg(args[0]);
+                return Math.abs(robot.x - t.x) + Math.abs(robot.y - t.y);
+            }
+
+            // ---- battery / charging ----
+            case "currentCharge":
+                return robot.battery / MAX_BATTERY;
+            case "isCharging":
+                return robot.activity === "charging";
+            case "nearestCharger":
+                return this.chargerHandle(
+                    this.nearestChargerCell(robot, false),
+                );
+            case "nearestFreeCharger":
+                return this.chargerHandle(this.nearestChargerCell(robot, true));
+            case "freeChargerCount":
+                return this.countFreeChargers();
+            case "charge":
+                this.actCharge(robot);
+                return undefined;
+
+            // ---- orders / fulfillment ----
+            case "getOrder":
+                return this.orderHandle(this.oldestPendingOrder());
+            case "getNewestOrder":
+                return this.orderHandle(this.newestPendingOrder());
+            case "getStockedOrder":
+                return this.orderHandle(this.stockedPendingOrder());
+            case "pendingOrderCount":
+                return this.countPendingOrders();
+            case "claimOrder": {
+                const order = this.resolveOrder(args[0]);
+                if (order !== undefined) {
+                    this.actClaimOrder(robot, order);
+                }
+                return undefined;
+            }
+            case "hasOrder":
+                return robot.orderId !== undefined;
+            case "currentOrder":
+                return this.orderHandle(this.findOrder(robot.orderId));
+            case "unclaimOrder":
+                this.actUnclaimOrder(robot);
+                return undefined;
+            case "nearestItemForOrder":
+                return this.itemHandle(this.nearestItemForOrder(robot));
+            case "itemLocation":
+                return this.itemLocation(handleArg(args[0]));
+            case "isCarrying":
+                return robot.carrying !== undefined;
+            case "pickupItemForOrder":
+                this.actPickupItemForOrder(robot);
+                return undefined;
+            case "nearestOutgoingDeliveryPoint":
+                return this.dropoffHandle(robot);
+            case "deliverTo":
+                this.actDeliverTo(robot, targetArg(args[0]));
+                return undefined;
+
+            // ---- put-away ----
+            case "pickupIncomingDelivery":
+                this.actPickupIncomingDelivery(robot);
+                return undefined;
+            case "nearestFreeStorageSlot":
+                return this.storageSlotHandle();
+            case "storeTo":
+                this.actStoreTo(robot, targetArg(args[0]));
+                return undefined;
+
             default:
-                return;
+                throw new Error(`Unbound builtin '${fn}' in RobotContext`);
         }
     }
 
-    /** Fulfillment: withdraw the ordered item and route to a dropoff. */
-    private arriveAtPickup(robot: Robot): void {
-        const order = this.findOrder(robot.orderId);
-        const color = order?.color;
-        const container =
-            color === undefined ? undefined : this.takeStock(color);
-        if (container === undefined || color === undefined) {
-            // stock vanished before arrival; release the order and reset.
-            this.releaseWork(robot);
+    /**
+     * Move one cell toward a target cell, reusing the cached path (ADR-0009).
+     * Re-targets only when the goal actually changes, so calling `goTo(sameCell)`
+     * every tick preserves the path cache instead of thrashing it. A no-op once
+     * the robot is adjacent to (or on) the target.
+     *
+     * @param robot the moving robot
+     * @param cell the destination cell
+     * @returns true if the robot is now adjacent to / on the target
+     */
+    private moveToward(robot: Robot, cell: Cell): boolean {
+        if (this.isAdjacentOrOn(robot, cell)) {
+            return true;
+        }
+        if (
+            robot.goal === undefined ||
+            robot.goal.x !== cell.x ||
+            robot.goal.y !== cell.y
+        ) {
+            this.setGoal(robot, cell);
+        }
+        this.advanceAlongPath(robot);
+        return this.isAdjacentOrOn(robot, cell);
+    }
+
+    /** Action: step toward a target (pure movement, no work bookkeeping). */
+    private actGoTo(robot: Robot, cell: Cell): void {
+        this.moveToward(robot, cell);
+    }
+
+    // ---- bundled action primitives (policy-invoked) ----
+    // Each moves toward its target and commits at most one effect on arrival;
+    // the policy chains the legs across ticks (claim -> pickup -> deliver), so
+    // no leg auto-routes to the next. All reuse the pathing/stock primitives.
+
+    /**
+     * Action: charge (bundled reserve -> path -> connect -> refill). Reserves the
+     * robot's nearest free charger the moment it commits and holds that
+     * reservation through travel — as the old built-in seek/charge ladder did —
+     * so contending robots (chargers are scarcer than robots) never chase the
+     * same cell and re-path. Charging requires the robot to be *on* the charger
+     * cell (charger cells are walkable, so `moveToward` lands on them); the refill
+     * only commits once connected. A no-op when no charger is free and none is
+     * already reserved, so the robot idles and retries next tick.
+     */
+    private actCharge(robot: Robot): void {
+        // keep any charger already reserved on the way in; otherwise reserve the
+        // nearest free one now so it is held for the whole approach.
+        let charger = this.occupiedByChargerOf(robot);
+        if (charger === undefined) {
+            charger = this.nearestChargerCell(robot, true);
+            if (charger === undefined) {
+                return;
+            }
+            charger.occupiedBy = robot.id;
+            robot.chargerId = charger.id;
+        }
+
+        robot.activity = "toCharger";
+        if (!this.moveToward(robot, { x: charger.x, y: charger.y })) {
+            // still en route to the reserved charger; refill waits until we connect.
             return;
         }
-        robot.carrying = color;
-        robot.activity = "toDropoff";
-        this.setGoal(robot, this.nearestDropoff(robot));
+
+        // connected (on the charger cell): refill by one tick's worth.
+        robot.activity = "charging";
+        robot.goal = undefined;
+        robot.path = [];
+        robot.battery = Math.min(
+            MAX_BATTERY,
+            robot.battery + this.chargePerTick,
+        );
+        // release the scarce charger once full enough so another robot can use it.
+        if (robot.battery >= CHARGED_ENOUGH_FRACTION * MAX_BATTERY) {
+            this.releaseCharger(robot);
+            robot.activity = "idle";
+        }
     }
 
-    /** Fulfillment: deliver, complete the order, and go idle. */
-    private arriveAtDropoff(robot: Robot): void {
+    /** Action: claim a pending order so no other robot can resolve it. */
+    private actClaimOrder(robot: Robot, order: Order): void {
+        if (order.claimedBy !== undefined || robot.orderId !== undefined) {
+            return;
+        }
+        order.claimedBy = robot.id;
+        robot.orderId = order.id;
+    }
+
+    /** Action: release the currently claimed order (e.g. it cannot be filled). */
+    private actUnclaimOrder(robot: Robot): void {
+        const order = this.findOrder(robot.orderId);
+        if (order !== undefined) {
+            order.claimedBy = undefined;
+        }
+        robot.orderId = undefined;
+    }
+
+    /**
+     * Action: path to the nearest container stocking the claimed order's color
+     * and, on arrival, withdraw one item (start carrying it). A no-op without a
+     * claimed order, when already carrying, or when the color is out of stock.
+     */
+    private actPickupItemForOrder(robot: Robot): void {
+        if (robot.carrying !== undefined) {
+            return;
+        }
+        const order = this.findOrder(robot.orderId);
+        if (order === undefined) {
+            return;
+        }
+        const container = this.findStock(order.color);
+        if (container === undefined) {
+            return;
+        }
+        robot.activity = "toPickup";
+        if (!this.moveToward(robot, { x: container.x, y: container.y })) {
+            return;
+        }
+        // arrived: withdraw the stock (guarding against it vanishing en route).
+        if (this.takeStock(order.color) !== undefined) {
+            robot.carrying = order.color;
+        }
+    }
+
+    /**
+     * Action: path to a delivery pad and, on arrival, complete the claimed order
+     * (drop the carried item, score it). A no-op unless carrying.
+     */
+    private actDeliverTo(robot: Robot, cell: Cell): void {
+        if (robot.carrying === undefined) {
+            return;
+        }
+        robot.activity = "toDropoff";
+        if (!this.moveToward(robot, cell)) {
+            return;
+        }
         this.completeOrder(robot);
         robot.carrying = undefined;
         this.goIdle(robot);
     }
 
-    /** Put-away: collect the claimed inbound item and route to a container. */
-    private arriveAtInput(robot: Robot): void {
+    /**
+     * Action: path to the input slot and, on arrival, pick up an unclaimed
+     * inbound item for put-away (claim + start carrying it). A no-op when already
+     * carrying or when no inbound item / storage room is available.
+     */
+    private actPickupIncomingDelivery(robot: Robot): void {
+        if (robot.carrying !== undefined) {
+            return;
+        }
+        // claim an inbound item once, holding the claim while we path to it.
+        if (robot.inboundId === undefined) {
+            const item = this.firstUnclaimedInbound();
+            if (item === undefined || this.findRoom() === undefined) {
+                return;
+            }
+            item.claimedBy = robot.id;
+            robot.inboundId = item.id;
+        }
+        robot.activity = "toInput";
+        if (!this.moveToward(robot, this.inputSlot)) {
+            return;
+        }
+        // arrived: take the claimed inbound item into hand.
         const item = this.takeInbound(robot.inboundId);
-        const room = this.findRoom();
-        if (item === undefined || room === undefined) {
-            // the inbound item or the last free slot vanished; reset to idle.
-            this.releaseWork(robot);
+        if (item === undefined) {
+            robot.inboundId = undefined;
             return;
         }
         robot.carrying = item.color;
-        robot.activity = "toStore";
-        this.setGoal(robot, { x: room.x, y: room.y });
+        robot.inboundId = undefined;
     }
 
-    /** Put-away: store the carried item into a container with free capacity. */
-    private arriveAtStore(robot: Robot): void {
-        const color = robot.carrying;
-        if (color === undefined || !this.storeItem(color)) {
-            // no room anywhere now; drop the job (the item is lost) and reset.
-            this.releaseWork(robot);
-            robot.carrying = undefined;
+    /**
+     * Action: path to a storage target and, on arrival, store the carried item
+     * into any container with free capacity. A no-op unless carrying; if every
+     * container filled en route the item is lost and the robot resets.
+     */
+    private actStoreTo(robot: Robot, cell: Cell): void {
+        if (robot.carrying === undefined) {
             return;
         }
-        this.putAway += 1;
+        robot.activity = "toStore";
+        if (!this.moveToward(robot, cell)) {
+            return;
+        }
+        if (this.storeItem(robot.carrying)) {
+            this.putAway += 1;
+        }
         robot.carrying = undefined;
         this.goIdle(robot);
     }
 
-    /** Battery: settle onto the reserved charger and begin charging. */
-    private arriveAtCharger(robot: Robot): void {
-        robot.activity = "charging";
-        robot.goal = undefined;
-        robot.path = [];
+    // ---- query primitives (policy-invoked, read-only) ----
+
+    /**
+     * @param robot the querying robot
+     * @param freeOnly when true, ignore chargers that are already occupied
+     * @returns the nearest matching charger, or undefined if none
+     */
+    private nearestChargerCell(
+        robot: Robot,
+        freeOnly: boolean,
+    ): Charger | undefined {
+        let best: Charger | undefined;
+        let bestD = Infinity;
+        for (const charger of this.chargers) {
+            if (freeOnly && charger.occupiedBy !== undefined) {
+                continue;
+            }
+            const d =
+                Math.abs(robot.x - charger.x) + Math.abs(robot.y - charger.y);
+            if (d < bestD) {
+                bestD = d;
+                best = charger;
+            }
+        }
+        return best;
+    }
+
+    /** @returns the charger this robot has reserved/occupies, if any. */
+    private occupiedByChargerOf(robot: Robot): Charger | undefined {
+        if (robot.chargerId === undefined) {
+            return undefined;
+        }
+        for (const charger of this.chargers) {
+            if (charger.id === robot.chargerId) {
+                return charger;
+            }
+        }
+        return undefined;
+    }
+
+    /** @returns the count of currently unoccupied chargers. */
+    private countFreeChargers(): number {
+        let count = 0;
+        for (const charger of this.chargers) {
+            if (charger.occupiedBy === undefined) {
+                count += 1;
+            }
+        }
+        return count;
+    }
+
+    /** @returns the oldest unclaimed pending order, or undefined. */
+    private oldestPendingOrder(): Order | undefined {
+        for (const order of this.orders) {
+            if (order.claimedBy === undefined) {
+                return order;
+            }
+        }
+        return undefined;
+    }
+
+    /**
+     * @returns the oldest unclaimed pending order whose color is currently in
+     * stock, or undefined when no pending order can be filled right now. Mirrors
+     * the old assignWork claim loop (index-priority, stock-gated) so a robot only
+     * commits to fulfillment work it can actually complete — orders that can't be
+     * filled are left for the put-away flow to make room instead of being claimed
+     * and released in a churn.
+     */
+    private stockedPendingOrder(): Order | undefined {
+        for (const order of this.orders) {
+            if (order.claimedBy !== undefined) {
+                continue;
+            }
+            if (this.findStock(order.color) !== undefined) {
+                return order;
+            }
+        }
+        return undefined;
+    }
+
+    /** @returns the newest unclaimed pending order, or undefined. */
+    private newestPendingOrder(): Order | undefined {
+        for (let i = this.orders.length - 1; i >= 0; i -= 1) {
+            const order = this.orders[i]!;
+            if (order.claimedBy === undefined) {
+                return order;
+            }
+        }
+        return undefined;
+    }
+
+    /** @returns the count of unclaimed, pending orders. */
+    private countPendingOrders(): number {
+        let count = 0;
+        for (const order of this.orders) {
+            if (order.claimedBy === undefined) {
+                count += 1;
+            }
+        }
+        return count;
+    }
+
+    /** @returns the internal order an Order handle refers to, if still pending. */
+    private resolveOrder(value: WplValue | undefined): Order | undefined {
+        if (typeof value !== "object" || value === null) {
+            return undefined;
+        }
+        const id = numField(value as WplHandle, "id");
+        return id === undefined ? undefined : this.findOrder(id);
+    }
+
+    /** @returns the first unclaimed inbound item, or undefined. */
+    private firstUnclaimedInbound(): Inbound | undefined {
+        for (const item of this.inbound) {
+            if (item.claimedBy === undefined) {
+                return item;
+            }
+        }
+        return undefined;
+    }
+
+    /**
+     * @param robot the querying robot (holds the claimed order)
+     * @returns a handle for the container stocking the claimed order's color, as
+     * the "item" to fetch; none without a claimed order or when out of stock.
+     */
+    private nearestItemForOrder(robot: Robot): Container | undefined {
+        const order = this.findOrder(robot.orderId);
+        if (order === undefined) {
+            return undefined;
+        }
+        return this.findStock(order.color);
+    }
+
+    /** @returns the location of the given "item" (its stocking container). */
+    private itemLocation(item: WplHandle): WplMaybe {
+        const x = numField(item, "x");
+        const y = numField(item, "y");
+        if (x === undefined || y === undefined) {
+            return Maybe.none();
+        }
+        return Maybe.some(targetHandle(x, y));
+    }
+
+    // ---- handle encoders (opaque domain values crossing the interpreter) ----
+
+    /** @returns a Maybe<Target> handle for a charger cell. */
+    private chargerHandle(charger: Charger | undefined): WplMaybe {
+        if (charger === undefined) {
+            return Maybe.none();
+        }
+        return Maybe.some(targetHandle(charger.x, charger.y));
+    }
+
+    /** @returns a Maybe<Order> handle for a pending order. */
+    private orderHandle(order: Order | undefined): WplMaybe {
+        if (order === undefined) {
+            return Maybe.none();
+        }
+        return Maybe.some({ __handle: `order:${order.id}`, id: order.id });
+    }
+
+    /** @returns a Maybe<Item> handle carrying its stocking container's cell. */
+    private itemHandle(container: Container | undefined): WplMaybe {
+        if (container === undefined) {
+            return Maybe.none();
+        }
+        return Maybe.some({
+            __handle: `item:${container.id}`,
+            x: container.x,
+            y: container.y,
+        });
+    }
+
+    /** @returns a Maybe<Target> handle for the robot's nearest dropoff pad. */
+    private dropoffHandle(robot: Robot): WplMaybe {
+        const cell = this.nearestDropoff(robot);
+        return Maybe.some(targetHandle(cell.x, cell.y));
+    }
+
+    /** @returns a Maybe<Target> handle for the nearest free storage slot. */
+    private storageSlotHandle(): WplMaybe {
+        const room = this.findRoom();
+        if (room === undefined) {
+            return Maybe.none();
+        }
+        return Maybe.some(targetHandle(room.x, room.y));
     }
 
     /**
@@ -1144,18 +1522,6 @@ export class GridSim {
      *
      * @param robot the robot to release and reset
      */
-    private releaseWork(robot: Robot): void {
-        const order = this.findOrder(robot.orderId);
-        if (order !== undefined) {
-            order.claimedBy = undefined;
-        }
-        const item = this.findInbound(robot.inboundId);
-        if (item !== undefined) {
-            item.claimedBy = undefined;
-        }
-        this.goIdle(robot);
-    }
-
     /** Reset a robot to idle, clearing its job claims and navigation state. */
     private goIdle(robot: Robot): void {
         robot.activity = "idle";
@@ -1163,51 +1529,6 @@ export class GridSim {
         robot.path = [];
         robot.orderId = undefined;
         robot.inboundId = undefined;
-    }
-
-    /**
-     * Charge a robot sitting on its charger by {@link chargePerTick}. Once it is
-     * charged past {@link CHARGED_ENOUGH_FRACTION} it releases the (scarce)
-     * charger and returns to idle so another robot can use it — the hysteresis
-     * gap to {@link LOW_BATTERY_FRACTION} avoids thrashing.
-     *
-     * @param robot the robot currently charging
-     */
-    private charge(robot: Robot): void {
-        robot.battery = Math.min(
-            MAX_BATTERY,
-            robot.battery + this.chargePerTick,
-        );
-        if (robot.battery >= CHARGED_ENOUGH_FRACTION * MAX_BATTERY) {
-            this.releaseCharger(robot);
-            this.goIdle(robot);
-        }
-    }
-
-    /**
-     * Send a low-battery robot to a free charger, abandoning any current job.
-     * Reserves the nearest free charger (index-priority; a reserved charger is
-     * not free to a later robot this tick). With no charger free the robot keeps
-     * its current job — it will retry each tick and may die if none frees up,
-     * which is the intended scarcity pressure.
-     *
-     * @param robot the low-battery robot seeking a charger
-     */
-    private seekCharger(robot: Robot): void {
-        // already heading to (and holding a reservation on) a charger.
-        if (robot.chargerId !== undefined) {
-            return;
-        }
-        const charger = this.nearestFreeCharger(robot);
-        if (charger === undefined) {
-            return;
-        }
-        // give up any claimed job so another robot can take it.
-        this.releaseWork(robot);
-        charger.occupiedBy = robot.id;
-        robot.chargerId = charger.id;
-        robot.activity = "toCharger";
-        this.setGoal(robot, { x: charger.x, y: charger.y });
     }
 
     /** Free the charger a robot reserved/occupied, if any. */
@@ -1250,24 +1571,6 @@ export class GridSim {
         robot.path = [];
         robot.battery = 0;
         robot.activity = "dead";
-    }
-
-    /** @returns the nearest free charger to the robot, or undefined if none. */
-    private nearestFreeCharger(robot: Robot): Charger | undefined {
-        let best: Charger | undefined;
-        let bestD = Infinity;
-        for (const charger of this.chargers) {
-            if (charger.occupiedBy !== undefined) {
-                continue;
-            }
-            const d =
-                Math.abs(robot.x - charger.x) + Math.abs(robot.y - charger.y);
-            if (d < bestD) {
-                bestD = d;
-                best = charger;
-            }
-        }
-        return best;
     }
 
     /** Complete a robot's order: remove it, score it, and track latency. */
@@ -1449,4 +1752,37 @@ function reconstruct(
 /** @returns a stable string key for a grid cell. */
 function cellKey(x: number, y: number): string {
     return `${x},${y}`;
+}
+
+/** @returns an opaque Target handle for a grid cell (carries its coordinates). */
+function targetHandle(x: number, y: number): WplHandle {
+    return { __handle: `target:${x},${y}`, x, y };
+}
+
+/**
+ * Decode a Target argument into a plain cell. The type checker guarantees the
+ * value is a Target handle carrying `x`/`y`, so a missing field is a bug.
+ */
+function targetArg(value: WplValue | undefined): Cell {
+    const handle = handleArg(value);
+    const x = numField(handle, "x");
+    const y = numField(handle, "y");
+    if (x === undefined || y === undefined) {
+        throw new Error("Target argument is missing its coordinates");
+    }
+    return { x, y };
+}
+
+/** Narrow an argument value to an opaque handle, or throw (a type-check bug). */
+function handleArg(value: WplValue | undefined): WplHandle {
+    if (typeof value !== "object" || value === null || !("__handle" in value)) {
+        throw new Error("Expected an opaque handle argument");
+    }
+    return value as WplHandle;
+}
+
+/** @returns a numeric field of a handle, or undefined if absent/non-numeric. */
+function numField(handle: WplHandle, key: string): number | undefined {
+    const v = handle[key];
+    return typeof v === "number" ? v : undefined;
 }

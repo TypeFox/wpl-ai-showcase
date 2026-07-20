@@ -111,6 +111,46 @@ describe("harness server integration", () => {
         }
     });
 
+    it("applies a policy over the wire and rejects a bad one with diagnostics", async () => {
+        server = await startHarnessServer({ port: 0 });
+        const socket = await connect(server.port);
+
+        try {
+            // a valid policy compiles and installs: ok, no diagnostics.
+            const ok = await request(socket, {
+                id: "1",
+                method: "applyPolicy",
+                params: {
+                    dsl: `rule "hold" when true { yield }\ndefault { pickupIncomingDelivery() }`,
+                },
+            });
+            expect((ok.result as { ok: boolean }).ok).toBe(true);
+
+            // a syntactically broken policy fails with diagnostics; the last-good
+            // strategy stays live server-side (the sim never crashes).
+            const bad = await request(socket, {
+                id: "2",
+                method: "applyPolicy",
+                params: { dsl: `rule "broken" when { charge() }` },
+            });
+            const badResult = bad.result as {
+                ok: boolean;
+                diagnostics?: readonly unknown[];
+            };
+            expect(badResult.ok).toBe(false);
+            expect(badResult.diagnostics?.length).toBeGreaterThan(0);
+
+            // the server is still healthy: a subsequent run starts normally.
+            const started = await request(socket, {
+                id: "3",
+                method: "startRun",
+            });
+            expect((started.result as HarnessState).status).toBe("running");
+        } finally {
+            socket.close();
+        }
+    });
+
     it("applies setSpeed live: the running loop keeps ticking at the new cadence", async () => {
         // a fast tick override keeps the test quick; the presenter speed still
         // flows onto the snapshot and the loop stays live after the re-arm.

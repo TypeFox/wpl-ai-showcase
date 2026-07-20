@@ -108,8 +108,8 @@ Arg:
  */
 Match:
     'match' expr=Expr '{'
-        (none='none' '=>' Block)?
-        ((value='value' '(' param=ParamDecl ')' ) '=>' Block)?
+        (none='none' '=>' '{' noneStmts+=Stmt* '}')?
+        ((value='value' '(' param=ParamDecl ')' ) '=>' '{' valueStmts+=Stmt* '}')?
     '}';
 
 /**

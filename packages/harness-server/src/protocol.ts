@@ -21,7 +21,8 @@ export type RpcMethod =
     | "subscribe"
     | "setScenario"
     | "setSpeed"
-    | "reseed";
+    | "reseed"
+    | "applyPolicy";
 
 /**
  * The presenter-tunable scenario dials (IMPL-PART-2-RESOLVED.md §2). Every field
@@ -79,6 +80,42 @@ export interface SpeedConfig {
     /** Wall-clock milliseconds between ticks. Smaller = faster. */
     readonly tickIntervalMs?: number;
 }
+
+/**
+ * Parameters for the `applyPolicy` verb: the WPL policy source text to compile
+ * and install. Only the DSL text crosses the wire — the compiled artifact is
+ * server-internal (ADR-0017, ADR-0024) and never leaves the harness.
+ */
+export interface ApplyPolicyParams {
+    /** The WPL policy source to compile and install as the live strategy. */
+    readonly dsl: string;
+}
+
+/**
+ * A single diagnostic returned by a failed `applyPolicy` (message + 0-based
+ * position). Mirrors the server-internal `PolicyDiagnostic` in `apply.ts`, but
+ * declared here so `protocol.ts` stays import-free (it is the sole wire-shape
+ * source and must not pull in `apply.ts`).
+ */
+export interface WirePolicyDiagnostic {
+    readonly message: string;
+    readonly line: number;
+    readonly character: number;
+    /** LSP severity (1 = error, 2 = warning, ...); undefined when unset. */
+    readonly severity?: number;
+}
+
+/**
+ * The result of an `applyPolicy` attempt. On success the new strategy is live
+ * and `ok` is true; on failure the last-good strategy stays installed and the
+ * diagnostics explain what blocked the apply (ADR-0015 last-good stays live).
+ */
+export type ApplyPolicyResult =
+    | { readonly ok: true }
+    | {
+          readonly ok: false;
+          readonly diagnostics: readonly WirePolicyDiagnostic[];
+      };
 
 /** Run status: `running` when the tick loop is live, `stopped`/`idle` otherwise. */
 export type HarnessStatus = "idle" | "running" | "stopped";
@@ -266,6 +303,7 @@ const RPC_METHODS: ReadonlySet<string> = new Set<RpcMethod>([
     "setScenario",
     "setSpeed",
     "reseed",
+    "applyPolicy",
 ]);
 
 /** The outcome of {@link decode}: either a typed message or a parse failure. */

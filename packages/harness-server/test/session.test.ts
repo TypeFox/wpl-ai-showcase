@@ -12,9 +12,12 @@ import {
 } from "../src/protocol.js";
 
 describe("HarnessSession.dispatch", () => {
-    it("returns idle state with a populated grid/robots for getState", () => {
+    it("returns idle state with a populated grid/robots for getState", async () => {
         const session = new HarnessSession();
-        const response = session.dispatch({ id: "1", method: "getState" });
+        const response = await session.dispatch({
+            id: "1",
+            method: "getState",
+        });
         expect(response.error).toBeUndefined();
         const state = response.result as HarnessState;
         expect(state.status).toBe("idle");
@@ -26,32 +29,38 @@ describe("HarnessSession.dispatch", () => {
         expect(state.robots).toHaveLength(8);
     });
 
-    it("transitions idle -> running on startRun with a run id", () => {
+    it("transitions idle -> running on startRun with a run id", async () => {
         const session = new HarnessSession();
-        const response = session.dispatch({ id: "1", method: "startRun" });
+        const response = await session.dispatch({
+            id: "1",
+            method: "startRun",
+        });
         const state = response.result as HarnessState;
         expect(state.status).toBe("running");
         expect(state.runId).toBe("run-1");
         expect(state.tick).toBe(0);
     });
 
-    it("transitions running -> stopped on stopRun", () => {
+    it("transitions running -> stopped on stopRun", async () => {
         const session = new HarnessSession();
-        session.dispatch({ id: "1", method: "startRun" });
-        const response = session.dispatch({ id: "2", method: "stopRun" });
+        await session.dispatch({ id: "1", method: "startRun" });
+        const response = await session.dispatch({ id: "2", method: "stopRun" });
         const state = response.result as HarnessState;
         expect(state.status).toBe("stopped");
         expect(state.runId).toBe("run-1");
     });
 
-    it("resumes a paused run without resetting the sim or run id", () => {
+    it("resumes a paused run without resetting the sim or run id", async () => {
         const session = new HarnessSession();
         session.startRun();
         session.tickOnce();
         session.tickOnce();
         session.stopRun();
 
-        const response = session.dispatch({ id: "1", method: "startRun" });
+        const response = await session.dispatch({
+            id: "1",
+            method: "startRun",
+        });
         const state = response.result as HarnessState;
         // same run, and the tick count is preserved rather than reset to 0.
         expect(state.status).toBe("running");
@@ -59,14 +68,17 @@ describe("HarnessSession.dispatch", () => {
         expect(state.tick).toBe(2);
     });
 
-    it("restarts a paused run on a fresh run id from the pinned seed", () => {
+    it("restarts a paused run on a fresh run id from the pinned seed", async () => {
         const session = new HarnessSession();
         session.startRun();
         session.tickOnce();
         session.tickOnce();
         session.stopRun();
 
-        const response = session.dispatch({ id: "1", method: "restartRun" });
+        const response = await session.dispatch({
+            id: "1",
+            method: "restartRun",
+        });
         const state = response.result as HarnessState;
         // running again, fresh run id, and the sim is rebuilt (tick reset to 0).
         expect(state.status).toBe("running");
@@ -87,9 +99,12 @@ describe("HarnessSession.dispatch", () => {
         expect(state.scenario.robotCount).toBe(4);
     });
 
-    it("acknowledges subscribe with the current state", () => {
+    it("acknowledges subscribe with the current state", async () => {
         const session = new HarnessSession();
-        const response = session.dispatch({ id: "1", method: "subscribe" });
+        const response = await session.dispatch({
+            id: "1",
+            method: "subscribe",
+        });
         const result = response.result as {
             subscribed: boolean;
             state: HarnessState;
@@ -98,11 +113,79 @@ describe("HarnessSession.dispatch", () => {
         expect(result.state.status).toBe("idle");
     });
 
-    it("returns method-not-found for an unknown method", () => {
+    it("returns method-not-found for an unknown method", async () => {
         const session = new HarnessSession();
         const request = { id: "1", method: "explode" } as unknown as RpcRequest;
-        const response = session.dispatch(request);
+        const response = await session.dispatch(request);
         expect(response.error?.code).toBe(RPC_METHOD_NOT_FOUND);
+    });
+});
+
+describe("HarnessSession.applyPolicy (ADR-0024)", () => {
+    // a valid but inert policy: an always-true rule yields every tick, so the
+    // default action never fires and no robot moves. (The default rule itself
+    // may not yield — validation forbids it — so it holds a real action that is
+    // never reached.) Used to prove that applying a policy swaps the live strategy.
+    const INERT_POLICY = `rule "hold" when true { yield }\ndefault { pickupIncomingDelivery() }`;
+
+    it("installs the shipped default at init so robots have behavior", async () => {
+        const session = new HarnessSession();
+        await session.init();
+        const before = session.startRun().robots.map((r) => `${r.x},${r.y}`);
+        for (let t = 0; t < 20; t += 1) {
+            session.tickOnce();
+        }
+        const after = session.getState().robots.map((r) => `${r.x},${r.y}`);
+        // under the default policy at least one robot has moved from its start.
+        expect(after).not.toEqual(before);
+    });
+
+    it("applying a new policy visibly changes behavior (last-good swap)", async () => {
+        const session = new HarnessSession();
+        await session.init();
+        const result = await session.applyPolicy({ dsl: INERT_POLICY });
+        expect(result.ok).toBe(true);
+
+        const before = session.startRun().robots.map((r) => `${r.x},${r.y}`);
+        for (let t = 0; t < 20; t += 1) {
+            session.tickOnce();
+        }
+        const after = session.getState().robots.map((r) => `${r.x},${r.y}`);
+        // the inert policy yields every tick, so no robot moves.
+        expect(after).toEqual(before);
+    });
+
+    it("keeps the last-good strategy live when a policy fails to compile", async () => {
+        const session = new HarnessSession();
+        await session.init();
+        // this is a syntax error: the compile must fail with diagnostics.
+        const result = await session.applyPolicy({
+            dsl: `rule "broken" when { charge() }`,
+        });
+        expect(result.ok).toBe(false);
+        if (!result.ok) {
+            expect(result.diagnostics.length).toBeGreaterThan(0);
+        }
+
+        // the sim keeps running the default (last-good) without crashing.
+        const before = session.startRun().robots.map((r) => `${r.x},${r.y}`);
+        for (let t = 0; t < 20; t += 1) {
+            session.tickOnce();
+        }
+        const after = session.getState().robots.map((r) => `${r.x},${r.y}`);
+        expect(after).not.toEqual(before);
+    });
+
+    it("dispatches applyPolicy as a coarse verb", async () => {
+        const session = new HarnessSession();
+        await session.init();
+        const response = await session.dispatch({
+            id: "1",
+            method: "applyPolicy",
+            params: { dsl: INERT_POLICY },
+        });
+        expect(response.error).toBeUndefined();
+        expect((response.result as { ok: boolean }).ok).toBe(true);
     });
 });
 
@@ -172,15 +255,15 @@ describe("HarnessSession scenario dials", () => {
         expect(state.scenario.robotCount).toBe(4);
     });
 
-    it("dispatches setScenario and reseed as coarse verbs", () => {
+    it("dispatches setScenario and reseed as coarse verbs", async () => {
         const session = new HarnessSession();
-        const set = session.dispatch({
+        const set = await session.dispatch({
             id: "1",
             method: "setScenario",
             params: { orderTtlTicks: 50 },
         });
         expect(set.error).toBeUndefined();
-        const reseed = session.dispatch({ id: "2", method: "reseed" });
+        const reseed = await session.dispatch({ id: "2", method: "reseed" });
         expect(reseed.error).toBeUndefined();
         const state = reseed.result as HarnessState;
         expect(typeof state.seed).toBe("number");
@@ -237,9 +320,9 @@ describe("HarnessSession speed control", () => {
         expect(state.tickIntervalMs).toBe(MIN_TICK_INTERVAL_MS);
     });
 
-    it("dispatches setSpeed as a coarse verb", () => {
+    it("dispatches setSpeed as a coarse verb", async () => {
         const session = new HarnessSession();
-        const response = session.dispatch({
+        const response = await session.dispatch({
             id: "1",
             method: "setSpeed",
             params: { tickIntervalMs: 125 },

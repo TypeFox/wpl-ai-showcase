@@ -93,7 +93,12 @@ fn currentCharge(): Number
 fn isCharging(): Bool
 
 /**
- * Charges this tick. Only has an effect when the robot is sitting on a charger.
+ * Seeks a charger and charges (bundled). Reserves the nearest free charger the
+ * first tick it is called and holds that reservation while pathing onto it, then
+ * refills each tick it stays connected until charged enough, at which point it
+ * releases the charger. A no-op only when no charger is free and none is already
+ * reserved. Because it bundles seek + connect + refill, a rule can express
+ * survival with a single \`charge()\` call rather than pathing manually.
  */
 fn charge(): Void
 
@@ -108,6 +113,13 @@ fn getOrder(): Maybe<Order>
  * @returns the newest pending order, or none if there are no pending orders
  */
 fn getNewestOrder(): Maybe<Order>
+
+/**
+ * The oldest pending order whose color is currently in stock, so it can be
+ * claimed and fulfilled straight away without a wasted claim/release cycle.
+ * @returns the oldest fillable pending order, or none if none can be filled now
+ */
+fn getStockedOrder(): Maybe<Order>
 
 /**
  * How many orders are currently pending.
@@ -158,6 +170,14 @@ fn itemLocation(i: Item): Maybe<Target>
  * @returns true if the robot currently holds an item
  */
 fn isCarrying(): Bool
+
+/**
+ * Paths to the nearest stocked item satisfying our currently claimed order and
+ * picks it up on arrival (the fulfillment counterpart to
+ * \`pickupIncomingDelivery\`). A no-op until a container stocking the order's
+ * color is reachable and we have a claimed order.
+ */
+fn pickupItemForOrder(): Void
 
 /**
  * Paths to and picks up a nearby incoming delivery, giving us an item once we
