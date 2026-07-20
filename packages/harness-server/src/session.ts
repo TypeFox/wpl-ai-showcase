@@ -1,4 +1,11 @@
+import Anthropic from "@anthropic-ai/sdk";
 import type { IrPolicy } from "wpl-language";
+import {
+    createAgentContext,
+    type MessagesClient,
+    runWorkflow,
+    type WorkflowResult,
+} from "./agent/index.js";
 import { compileDefaultPolicy, PolicyCompiler } from "./apply.js";
 import {
     RPC_METHOD_NOT_FOUND,
@@ -6,6 +13,7 @@ import {
     type ApplyPolicyResult,
     type HarnessEvent,
     type HarnessState,
+    type RequestImprovementParams,
     type RpcRequest,
     type RpcResponse,
     type ScenarioConfig,
@@ -20,8 +28,43 @@ export const DEFAULT_TICK_INTERVAL_MS = 250;
 /** Floor on the tick interval (ms) — the fastest speed the presenter can select. */
 export const MIN_TICK_INTERVAL_MS = 10;
 
+/**
+ * The Claude model driving the plan step of the six-step workflow (ADR-0012:
+ * latest Opus-tier). Set HERE at the call site — the workflow itself bakes in no
+ * default (WorkflowConfig.model is required), per the 8a handoff (item 5).
+ */
+const PLAN_MODEL = "claude-opus-4-8";
+
+/**
+ * Builds the {@link MessagesClient} the workflow's plan step calls. Injected via
+ * the {@link HarnessSession} constructor so tests pass a scripted double and
+ * never touch a live key; the default builds a real `@anthropic-ai/sdk` client
+ * (which reads `ANTHROPIC_API_KEY` from the environment). Kept server-internal
+ * (ADR-0017): the client never crosses the WS wire.
+ */
+export type MessagesClientFactory = () => MessagesClient;
+
+/** Options for constructing a {@link HarnessSession}. */
+export interface HarnessSessionOptions {
+    /**
+     * Factory for the workflow's Messages client. Defaults to a real Anthropic
+     * client built lazily on first `requestImprovement` (so hermetic tests that
+     * never call it need no key and no SDK network setup).
+     */
+    readonly clientFactory?: MessagesClientFactory;
+}
+
 /** A listener invoked when the session emits an event on the subscribe stream. */
 export type EventListener = (event: HarnessEvent) => void;
+
+/**
+ * The production {@link MessagesClientFactory}: a real `@anthropic-ai/sdk`
+ * client. The SDK reads `ANTHROPIC_API_KEY` from the environment, so the key
+ * lives in the process env, never in code or on the wire (ADR-0017). Structural
+ * typing lets the concrete `Anthropic` satisfy the loop's {@link MessagesClient}.
+ */
+const defaultClientFactory: MessagesClientFactory = () =>
+    new Anthropic() as unknown as MessagesClient;
 
 /**
  * The pure, transport-free core of the harness. It owns the discrete
@@ -71,6 +114,23 @@ export class HarnessSession {
     private readonly telemetry = new TelemetryStore();
     private sim = this.buildSim();
     private readonly listeners = new Set<EventListener>();
+    /**
+     * Factory for the workflow's Messages client (ADR-0012). Injected so tests
+     * pass a scripted double; the default builds a real Anthropic client on first
+     * use. Server-internal (ADR-0017) — never exposed over the wire.
+     */
+    private readonly clientFactory: MessagesClientFactory;
+    /** Lazily-built plan-step client, cached across requests once constructed. */
+    private client: MessagesClient | undefined;
+
+    /**
+     * @param options optional injection points — notably {@link
+     * HarnessSessionOptions.clientFactory} for a hermetic test double in place of
+     * the real Anthropic client.
+     */
+    constructor(options: HarnessSessionOptions = {}) {
+        this.clientFactory = options.clientFactory ?? defaultClientFactory;
+    }
 
     /**
      * Build a fresh sim on the pinned seed and current scenario, then install
@@ -119,6 +179,29 @@ export class HarnessSession {
         this.strategy = result.strategy;
         this.sim.setStrategy(this.strategy);
         return { ok: true };
+    }
+
+    /**
+     * Run one fixed six-step improvement pass (ADR-0013, ADR-0025) for a
+     * conversational request. Builds an agent context around this session and the
+     * client-supplied working draft, runs {@link runWorkflow} with the plan step
+     * pinned to {@link PLAN_MODEL} (Opus-tier), and forwards each workflow phase
+     * onto the subscribe stream as a `workflow` event so the UI can auto-switch
+     * panes (ADR-0016). The before/after {@link WorkflowResult} is returned to the
+     * caller as the RPC result. One pass per request, no auto-retry (ADR-0013).
+     *
+     * @param params the user's verbatim request and the working-draft policy
+     * @returns the before/after workflow result
+     */
+    async requestImprovement(
+        params: RequestImprovementParams,
+    ): Promise<WorkflowResult> {
+        this.client ??= this.clientFactory();
+        const ctx = createAgentContext(this, params.policySource);
+        return runWorkflow(this.client, ctx, params.request, {
+            model: PLAN_MODEL,
+            onPhase: (phase) => this.emit({ kind: "workflow", phase }),
+        });
     }
 
     /** @returns the current state snapshot, merging run status over the sim frame. */
@@ -387,6 +470,15 @@ export class HarnessSession {
                         (request.params as ApplyPolicyParams | undefined) ?? {
                             dsl: "",
                         },
+                    ),
+                };
+            case "requestImprovement":
+                return {
+                    id: request.id,
+                    result: await this.requestImprovement(
+                        (request.params as
+                            | RequestImprovementParams
+                            | undefined) ?? { request: "", policySource: "" },
                     ),
                 };
             case "subscribe":

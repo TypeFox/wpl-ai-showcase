@@ -104,8 +104,12 @@ describe("harness server integration", () => {
             await request(socket, { id: "2", method: "startRun" });
 
             const event = await eventReceived;
-            expect(event.params.kind).toBe("tick");
-            expect(event.params.state.status).toBe("running");
+            const payload = event.params;
+            expect(payload.kind).toBe("tick");
+            if (payload.kind !== "tick") {
+                throw new Error("expected a tick event");
+            }
+            expect(payload.state.status).toBe("running");
         } finally {
             socket.close();
         }
@@ -179,7 +183,8 @@ describe("harness server integration", () => {
                     if (
                         decoded.ok &&
                         "method" in decoded.message &&
-                        decoded.message.method === "event"
+                        decoded.message.method === "event" &&
+                        decoded.message.params.kind === "tick"
                     ) {
                         socket.off("message", onMessage);
                         resolve(decoded.message.params.state);

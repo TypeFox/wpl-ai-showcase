@@ -22,7 +22,8 @@ export type RpcMethod =
     | "setScenario"
     | "setSpeed"
     | "reseed"
-    | "applyPolicy";
+    | "applyPolicy"
+    | "requestImprovement";
 
 /**
  * The presenter-tunable scenario dials (IMPL-PART-2-RESOLVED.md §2). Every field
@@ -116,6 +117,111 @@ export type ApplyPolicyResult =
           readonly ok: false;
           readonly diagnostics: readonly WirePolicyDiagnostic[];
       };
+
+/**
+ * Parameters for the `requestImprovement` verb (ADR-0025): the user's verbatim
+ * conversational request plus the working-draft policy source the AI should
+ * start from. `request` is passed through untouched — the harness owns the fixed
+ * six-step workflow, the model owns only the reasoning inside it (ADR-0013).
+ */
+export interface RequestImprovementParams {
+    /** The user's verbatim message ("improve delivery", etc.). */
+    readonly request: string;
+    /** The current WPL policy source to seed the AI's working draft. */
+    readonly policySource: string;
+}
+
+/**
+ * The named phases of the six-step workflow pushed on the subscribe stream to
+ * drive the two-pane auto-switch (ADR-0016, ADR-0025). Mirrors the server-
+ * internal `WorkflowPhase` in `agent/workflow.ts`, redeclared here so
+ * `protocol.ts` stays import-free. `reported` is terminal for a request.
+ */
+export type WorkflowPhaseName =
+    | "observing"
+    | "planning"
+    | "editing"
+    | "applying"
+    | "running"
+    | "reported";
+
+/**
+ * The four telemetry metric groups on the wire. Mirrors the server-internal
+ * `TelemetrySummary` (and its group shapes) in `telemetry.ts`, redeclared here
+ * so `protocol.ts` stays import-free (ADR-0017). Reported by `requestImprovement`
+ * as the before/after observations. Symptoms only, never a diagnosis (ADR-0014).
+ *
+ * NOTE: this is a hand-mirror of a server-internal shape — tracked for a
+ * single-source refactor (a types-only package) in warehouse-robotics-sim-znh.
+ */
+export interface WireTelemetrySummary {
+    readonly ordersService: {
+        readonly fulfilledPerMin: number;
+        readonly expiredPerMin: number;
+        readonly fulfillmentRatePct: number;
+        readonly avgLatencyTicks: number;
+    };
+    readonly batteryHealth: {
+        readonly avgBatteryPct: number;
+        readonly chargingCount: number;
+        readonly deadCount: number;
+        readonly chargerUtilPct: number;
+        readonly avgChargerWaitTicks: number;
+    };
+    readonly throughputFlow: {
+        readonly putAwayRate: number;
+        readonly storageOccupancyPct: number;
+        readonly inboundBacklog: number;
+    };
+    readonly motionCongestion: {
+        readonly robotUtilPct: number;
+        readonly blockedEventsPerMin: number;
+        readonly avgPathLength: number;
+    };
+}
+
+/**
+ * The step-3 plan / self-correction outcome on the wire. Mirrors the server-
+ * internal `PlanStepResult` in `agent/workflow.ts` (see the znh refactor note on
+ * {@link WireTelemetrySummary}).
+ */
+export interface WirePlanStepResult {
+    /** The model's final assistant text (its plan rationale). */
+    readonly finalText: string;
+    /** The tool names the model called in the sub-loop, in order. */
+    readonly toolCalls: readonly string[];
+    /** How many erroring-write fix attempts were consumed. */
+    readonly tries: number;
+    /** Whether the final draft compiles clean (no diagnostics). */
+    readonly diagnosticsCleared: boolean;
+    /** The diagnostics remaining on the draft when the sub-loop ended. */
+    readonly remainingDiagnostics: readonly WirePolicyDiagnostic[];
+}
+
+/**
+ * The result of one `requestImprovement` pass returned as the RPC response
+ * (ADR-0025). Mirrors the server-internal `WorkflowResult` in `agent/workflow.ts`
+ * (see the znh refactor note on {@link WireTelemetrySummary}). Carries the
+ * before/after observations, the plan outcome, and the factual findings report.
+ */
+export interface WireWorkflowResult {
+    /** The user request that kicked off the pass. */
+    readonly request: string;
+    /** The "before" observation, or null if the sim was not running at step 1. */
+    readonly before: WireTelemetrySummary | null;
+    /** The "after" observation, or null if the apply was blocked (no restart). */
+    readonly after: WireTelemetrySummary | null;
+    /** How many ticks the "after" window covers. */
+    readonly horizonTicks: number;
+    /** The step-3 plan / self-correction outcome. */
+    readonly plan: WirePlanStepResult;
+    /** Whether the draft compiled and was applied (step 4). */
+    readonly applied: boolean;
+    /** If the apply was blocked, the diagnostics that blocked it. */
+    readonly applyDiagnostics?: readonly WirePolicyDiagnostic[];
+    /** The before/after findings narrative (strictly factual — ADR-0014). */
+    readonly reportText: string;
+}
 
 /** Run status: `running` when the tick loop is live, `stopped`/`idle` otherwise. */
 export type HarnessStatus = "idle" | "running" | "stopped";
@@ -249,11 +355,27 @@ export interface HarnessState {
     readonly totalFulfillmentLatency: number;
 }
 
-/** A server→client event payload (the `subscribe` stream). Stubbed for now. */
-export interface HarnessEvent {
+/** A `tick` event: a fresh sim-state snapshot pushed on the subscribe stream. */
+export interface TickEvent {
     readonly kind: "tick";
     readonly state: HarnessState;
 }
+
+/**
+ * A `workflow` event (ADR-0025): a six-step-workflow phase transition pushed on
+ * the subscribe stream. The client maps the phase to the two-pane auto-switch
+ * (ADR-0016) — it follows the pushed phase rather than inferring AI activity.
+ */
+export interface WorkflowEvent {
+    readonly kind: "workflow";
+    readonly phase: WorkflowPhaseName;
+}
+
+/**
+ * A server→client event payload (the `subscribe` stream). A discriminated union
+ * on `kind`: `tick` carries sim state; `workflow` carries a phase transition.
+ */
+export type HarnessEvent = TickEvent | WorkflowEvent;
 
 /** A client→server request envelope, correlated by `id`. */
 export interface RpcRequest {
@@ -304,6 +426,7 @@ const RPC_METHODS: ReadonlySet<string> = new Set<RpcMethod>([
     "setSpeed",
     "reseed",
     "applyPolicy",
+    "requestImprovement",
 ]);
 
 /** The outcome of {@link decode}: either a typed message or a parse failure. */

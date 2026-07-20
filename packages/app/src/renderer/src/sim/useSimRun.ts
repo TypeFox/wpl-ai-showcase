@@ -72,6 +72,11 @@ export function useSimRun(): SimRun {
         clientRef.current = client;
 
         const unsubscribe = client.subscribe((event) => {
+            // only `tick` events carry sim state; `workflow` phase events drive
+            // the two-pane auto-switch and are handled elsewhere (48a.2).
+            if (event.kind !== "tick") {
+                return;
+            }
             setRunning(event.state.status === "running");
             setState(event.state);
             setWindow((prevWindow) => ({
