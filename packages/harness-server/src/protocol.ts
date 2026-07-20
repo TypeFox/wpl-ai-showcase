@@ -221,6 +221,12 @@ export interface WireWorkflowResult {
     readonly applyDiagnostics?: readonly WirePolicyDiagnostic[];
     /** The before/after findings narrative (strictly factual — ADR-0014). */
     readonly reportText: string;
+    /**
+     * The AI's final edited policy source, present only when `applied` is true.
+     * The client adopts it into the editor so the visible draft matches what is
+     * now running server-side (blocked applies leave the editor untouched).
+     */
+    readonly editedSource?: string;
 }
 
 /** Run status: `running` when the tick loop is live, `stopped`/`idle` otherwise. */

@@ -28,7 +28,7 @@ These record decisions for the Warehouse Robotics Sim (Slot 2) that are hard to 
 | [0022](0022-yield-explicit-fall-through.md) | `yield` is explicit same-tick fall-through; overturns ADR-0020; `default` mandatory, cannot yield |
 | [0023](0023-done-early-exit-statement.md) | `done` is an early-exit statement (empty `return`) that ends rule evaluation for the tick |
 | [0024](0024-tree-walk-interpreter-robotcontext-seam.md) | Strategy artifact is an AST-shaped tree walked by an interpreter behind a `RobotContext` seam; builtins single-sourced from `@Library`; `let` inlined at compile time |
-| [0025](0025-workflow-phase-events-drive-auto-switch.md) | Workflow phase events (`observing`/`planning`/`editing`/`applying`/`running`/`reported`) push over the subscribe stream and drive the UI auto-switch; one new coarse verb `requestImprovement`; tools stay server-internal |
+| [0025](0025-workflow-phase-events-drive-auto-switch.md) | Workflow phase events (`observing`/`planning`/`editing`/`applying`/`running`/`reported`) push over the subscribe stream and drive the UI auto-switch; one new coarse verb `requestImprovement`; on a successful apply `WorkflowResult.editedSource` writes the AI's edit back into the editor; tools stay server-internal |
 
 ---
 

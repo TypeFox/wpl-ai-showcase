@@ -29,11 +29,11 @@ export const DEFAULT_TICK_INTERVAL_MS = 250;
 export const MIN_TICK_INTERVAL_MS = 10;
 
 /**
- * The Claude model driving the plan step of the six-step workflow (ADR-0012:
- * latest Opus-tier). Set HERE at the call site — the workflow itself bakes in no
+ * The Claude model driving the plan step of the six-step workflow (ADR-0012 specifies opus, but we're deviating).
+ * Set HERE at the call site — the workflow itself bakes in no
  * default (WorkflowConfig.model is required), per the 8a handoff (item 5).
  */
-const PLAN_MODEL = "claude-opus-4-8";
+const PLAN_MODEL = "claude-sonnet-5";
 
 /**
  * Builds the {@link MessagesClient} the workflow's plan step calls. Injected via

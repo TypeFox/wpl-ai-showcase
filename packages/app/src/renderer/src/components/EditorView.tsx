@@ -12,6 +12,12 @@ import { startWplEditor, type WplEditorHandle } from "../editor/wplEditor";
  * The editor seeds from the shared working-draft source and reports every edit
  * back to it (48a.4), so the draft survives this view unmounting on a tab
  * switch and the left-panel "ask the agent" input sends the live text.
+ *
+ * It also adopts external changes to the shared draft: when the AI applies an
+ * edit, the left panel writes the edited source into the draft and this view
+ * pushes it into the live Monaco model, keeping the visible editor in sync with
+ * what is now running server-side. User keystrokes originate from the editor, so
+ * the model already matches the draft and the write-back is a no-op for those.
  */
 export function EditorView(): React.JSX.Element {
     const containerRef = useRef<HTMLDivElement>(null);
@@ -25,6 +31,8 @@ export function EditorView(): React.JSX.Element {
     seedRef.current = policySource;
     const onChangeRef = useRef(setPolicySource);
     onChangeRef.current = setPolicySource;
+    // the resolved editor handle, kept for the write-back effect below.
+    const handleRef = useRef<WplEditorHandle | undefined>(undefined);
 
     useEffect(() => {
         const container = containerRef.current;
@@ -35,22 +43,33 @@ export function EditorView(): React.JSX.Element {
         // if the effect is cleaned up before the editor finishes booting, we
         // still dispose the handle once it resolves.
         let disposed = false;
-        let handle: WplEditorHandle | undefined;
         void startWplEditor(container, seedRef.current, (text) =>
             onChangeRef.current(text),
         ).then((started) => {
-            handle = started;
             if (disposed) {
-                void handle.dispose();
+                void started.dispose();
+                return;
             }
+            handleRef.current = started;
+            // adopt any draft change that landed while the editor was booting
+            // (e.g. an AI apply resolved before mount finished).
+            started.setText(seedRef.current);
         });
         return () => {
             disposed = true;
-            if (handle) {
-                void handle.dispose();
+            if (handleRef.current) {
+                void handleRef.current.dispose();
+                handleRef.current = undefined;
             }
         };
     }, []);
+
+    // write external draft changes into the live model. setText is a no-op when
+    // the model already matches (user keystrokes), so this only fires for edits
+    // that came from outside the editor — namely the AI's applied policy.
+    useEffect(() => {
+        handleRef.current?.setText(policySource);
+    }, [policySource]);
 
     return (
         <div

@@ -24,7 +24,7 @@ const PHASE_LABEL: Record<string, string> = {
  */
 export function LeftPanel(): React.JSX.Element {
     const { phase, lastResult, requestImprovement } = useHarness();
-    const { policySource } = usePolicySource();
+    const { policySource, setPolicySource } = usePolicySource();
     const [request, setRequest] = useState("");
     const [submitting, setSubmitting] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -42,10 +42,17 @@ export function LeftPanel(): React.JSX.Element {
         setSubmitting(true);
         setError(null);
         try {
-            await requestImprovement({
+            const result = await requestImprovement({
                 request: trimmed,
                 policySource,
             });
+            // adopt the AI's edited policy into the shared draft on a successful
+            // apply — the editor view watches the draft and writes it into the
+            // live Monaco model. A blocked apply carries no editedSource and
+            // leaves the editor as-is (ADR-0015).
+            if (result.applied && result.editedSource !== undefined) {
+                setPolicySource(result.editedSource);
+            }
             setRequest("");
         } catch (cause) {
             setError(cause instanceof Error ? cause.message : String(cause));

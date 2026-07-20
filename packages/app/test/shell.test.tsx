@@ -12,7 +12,12 @@ let capturedOnEvent: ((event: HarnessEvent) => void) | undefined;
 // function. EditorView itself stays real — it still renders the editor-view
 // container — and we assert shell composition + tab-switching, not Monaco.
 vi.mock("../src/renderer/src/editor/wplEditor", () => ({
-    startWplEditor: () => Promise.resolve({ dispose: () => Promise.resolve() }),
+    startWplEditor: () =>
+        Promise.resolve({
+            getText: () => "",
+            setText: () => {},
+            dispose: () => Promise.resolve(),
+        }),
 }));
 
 // the harness client opens a real WebSocket; stub it so the shell test asserts

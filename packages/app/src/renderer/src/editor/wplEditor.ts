@@ -36,8 +36,16 @@ const WORKER_URL = new URL("./generated/ls-worker.js", import.meta.url);
 const LANGUAGE_ID = "wpl";
 const WORKSPACE_URI = "/workspace/policy.wpl";
 
-/** Handle for a running WPL editor, used to tear it down on unmount. */
+/** Handle for a running WPL editor, used to read/write it and tear it down. */
 export interface WplEditorHandle {
+    /** The current text of the editable (modified) model. */
+    getText: () => string;
+    /**
+     * Replace the editable model's text (e.g. adopt the AI's edited policy).
+     * No-op when `text` already matches the model, so it never resets the cursor
+     * or re-fires the change callback on an unchanged value.
+     */
+    setText: (text: string) => void;
     dispose: () => Promise<void>;
 }
 
@@ -183,7 +191,18 @@ export async function startWplEditor(
         });
     }
 
+    const getText = (): string =>
+        editorApp.getEditor()?.getModel()?.getValue() ?? initialText;
+
     return {
+        getText,
+        // guard the write: skip when unchanged so setValue never needlessly
+        // resets the cursor or echoes back through the onChange callback.
+        setText: (text) => {
+            if (text !== getText()) {
+                editorApp.updateCode({ modified: text });
+            }
+        },
         dispose: async () => {
             await editorApp.dispose();
         },

@@ -9,9 +9,14 @@ interface ImprovementCall {
     readonly request: string;
     readonly policySource: string;
 }
+interface ImprovementResult {
+    readonly reportText: string;
+    readonly applied?: boolean;
+    readonly editedSource?: string;
+}
 let calls: ImprovementCall[] = [];
 let deferredReject: ((cause: unknown) => void) | undefined;
-let deferredResolve: ((result: { reportText: string }) => void) | undefined;
+let deferredResolve: ((result: ImprovementResult) => void) | undefined;
 
 vi.mock("wpl-harness-client", () => ({
     createHarnessClient: () => ({
@@ -39,18 +44,27 @@ const { LeftPanel } = await import("../src/renderer/src/components/LeftPanel");
 const { HarnessProvider } = await import(
     "../src/renderer/src/harness/HarnessProvider"
 );
-const { PolicyProvider } = await import(
+const { PolicyProvider, usePolicySource } = await import(
     "../src/renderer/src/shell/policySource"
 );
 const { DEFAULT_POLICY } = await import(
     "../src/renderer/src/shell/defaultPolicy"
 );
 
+// surfaces the shared working-draft so tests can assert the write-back: the
+// editor view (not rendered here) watches the same draft, so observing it is
+// equivalent to observing what would land in the Monaco model.
+function DraftProbe(): React.JSX.Element {
+    const { policySource } = usePolicySource();
+    return <span data-testid="draft-probe">{policySource}</span>;
+}
+
 function renderPanel(): void {
     render(
         <HarnessProvider>
             <PolicyProvider>
                 <LeftPanel />
+                <DraftProbe />
             </PolicyProvider>
         </HarnessProvider>,
     );
@@ -112,6 +126,50 @@ describe("LeftPanel ask-agent input", () => {
         deferredResolve?.({ reportText: "before/after" });
         await waitFor(() => expect(input.value).toBe(""));
         expect(input.disabled).toBe(false);
+    });
+
+    it("adopts the AI's edited source into the shared draft on a successful apply", async () => {
+        renderPanel();
+        const probe = screen.getByTestId("draft-probe");
+        expect(probe.textContent).toBe(DEFAULT_POLICY);
+
+        fireEvent.change(screen.getByTestId("ask-agent-input"), {
+            target: { value: "improve delivery" },
+        });
+        fireEvent.click(screen.getByTestId("ask-agent-submit"));
+        await waitFor(() => expect(calls).toHaveLength(1));
+
+        deferredResolve?.({
+            reportText: "before/after",
+            applied: true,
+            editedSource: "policy Edited {}",
+        });
+
+        // the editor view watches this draft, so this is the write-back landing.
+        await waitFor(() => expect(probe.textContent).toBe("policy Edited {}"));
+    });
+
+    it("leaves the editor untouched when the apply is blocked", async () => {
+        renderPanel();
+        const probe = screen.getByTestId("draft-probe");
+
+        fireEvent.change(screen.getByTestId("ask-agent-input"), {
+            target: { value: "improve delivery" },
+        });
+        fireEvent.click(screen.getByTestId("ask-agent-submit"));
+        await waitFor(() => expect(calls).toHaveLength(1));
+
+        // a blocked apply carries no editedSource (the previous policy keeps
+        // running, ADR-0015); the draft must stay as the user's seed.
+        deferredResolve?.({ reportText: "blocked", applied: false });
+
+        // the request clears on resolve; wait for that, then assert the draft
+        // never moved off the seed.
+        const input = screen.getByTestId(
+            "ask-agent-input",
+        ) as HTMLTextAreaElement;
+        await waitFor(() => expect(input.value).toBe(""));
+        expect(probe.textContent).toBe(DEFAULT_POLICY);
     });
 
     it("surfaces an error and retains the request when the pass fails", async () => {
