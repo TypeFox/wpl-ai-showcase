@@ -36,6 +36,7 @@
         "test": "vitest run"
     },
     "dependencies": {
+        "@anthropic-ai/sdk": "^0.111.0",
         "wpl-language": "0.0.1",
         "ws": "~8.18.0"
     },

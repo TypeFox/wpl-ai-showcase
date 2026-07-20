@@ -12,6 +12,7 @@ import {
     type SpeedConfig,
 } from "./protocol.js";
 import { GridSim } from "./sim.js";
+import { TelemetryStore } from "./telemetry.js";
 
 /** Default wall-clock tick interval (ms); the 1x speed. */
 export const DEFAULT_TICK_INTERVAL_MS = 250;
@@ -60,6 +61,14 @@ export class HarnessSession {
     private strategy: IrPolicy | undefined;
     /** Compiles WPL text to a strategy artifact; reused across every apply. */
     private readonly compiler = new PolicyCompiler();
+    /**
+     * The per-tick telemetry store (IMPL-PART-2-RESOLVED.md §2). Fed from
+     * {@link tickOnce} and reset by {@link buildSim} so each run's history is
+     * scoped to that run. Server-internal (ADR-0017): the AI's
+     * getTelemetrySummary/queryTelemetry tools read it in-process; it never
+     * crosses the WS wire.
+     */
+    private readonly telemetry = new TelemetryStore();
     private sim = this.buildSim();
     private readonly listeners = new Set<EventListener>();
 
@@ -74,6 +83,9 @@ export class HarnessSession {
     private buildSim(): GridSim {
         const sim = new GridSim({ seed: this.seed, ...this.scenario });
         sim.setStrategy(this.strategy);
+        // clear telemetry so each freshly built sim's history is scoped to it —
+        // covers start-from-idle, restart, reset, and idle scenario/reseed edits.
+        this.telemetry.reset();
         return sim;
     }
 
@@ -134,6 +146,15 @@ export class HarnessSession {
             ...(this.runId === undefined ? {} : { runId: this.runId }),
         };
         return state;
+    }
+
+    /**
+     * @returns the run's telemetry store (ADR-0017 server-internal). The AI's
+     * getTelemetrySummary/queryTelemetry tools read it in-process to build their
+     * factual digest; it is never exposed over the WS wire.
+     */
+    getTelemetry(): TelemetryStore {
+        return this.telemetry;
     }
 
     /** @returns true while the tick loop should be advancing the sim. */
@@ -290,6 +311,8 @@ export class HarnessSession {
             return undefined;
         }
         this.sim.step();
+        // record the post-step frame so telemetry history tracks the run tick-by-tick.
+        this.telemetry.record(this.sim.snapshot());
         const state = this.getState();
         this.emit({ kind: "tick", state });
         return state;

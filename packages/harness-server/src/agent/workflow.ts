@@ -1,0 +1,470 @@
+/**
+ * The fixed six-step workflow (ADR-0012, 8b) — the control inversion that makes
+ * the demo reliability model-INDEPENDENT. The APP owns the procedure; the model
+ * owns only the reasoning in step 3.
+ *
+ *   1. observe  — read the running sim's telemetry (skipped if not running)
+ *   2. read     — read the current working-draft policy
+ *   3. plan     — THE model call: a bounded self-correction sub-loop that
+ *                 proposes a policy, checks it against real language-service
+ *                 diagnostics, and fixes it (up to a few tries) — see
+ *                 {@link runPlanStep}. This is the only free/reasoning step.
+ *   4. apply    — compile + install the draft, gated by the compiler
+ *   5. wait     — await the apply (steps 4 and 5 are one awaited call here)
+ *   6. restart  — restart on the SAME seed, advance a fixed horizon, observe
+ *
+ * The pass runs ONCE per request and terminates with a before/after findings
+ * report. There is NO auto-retry on the metric outcome — the human closes the
+ * loop between passes (ADR-0012). Server-internal (ADR-0017).
+ */
+
+import type {
+    Message,
+    MessageParam,
+    Tool,
+    ToolResultBlockParam,
+} from "@anthropic-ai/sdk/resources/messages";
+import type { PolicyDiagnostic } from "../apply.js";
+import type { TelemetrySummary } from "../telemetry.js";
+import type { MessagesClient } from "./agent-loop.js";
+import { PLAN_STEP_SYNTAX, SYSTEM_PRIMER } from "./agent-loop.js";
+import { AGENT_TOOLS, type AgentContext, executeTool } from "./tools.js";
+
+/** How many ticks to advance the restarted sim before observing the "after". */
+const DEFAULT_HORIZON_TICKS = 200;
+/** Default bound on step-3 fix attempts (an erroring write consumes one). */
+const DEFAULT_MAX_PLAN_TRIES = 3;
+/** Default max output tokens per model turn in the plan sub-loop. */
+const DEFAULT_MAX_TOKENS = 8124;
+/**
+ * Backstop on plan-loop model turns. The try-bound counts erroring writes; this
+ * caps total iterations so a model that only pulls docs (never writes) still
+ * terminates.
+ */
+const PLAN_LOOP_ITERATION_CAP = 8;
+
+/**
+ * The named phases of the six-step workflow, pushed to the UI to drive the
+ * auto-switch (ADR-0016, ADR-0025). `editing` → the client shows the editor;
+ * `observing`/`running` → the client shows the sim. `reported` is terminal.
+ */
+export type WorkflowPhase =
+    | "observing"
+    | "planning"
+    | "editing"
+    | "applying"
+    | "running"
+    | "reported";
+
+/** Sink for workflow phase transitions (ADR-0025). Server wires it to the wire. */
+export type PhaseListener = (phase: WorkflowPhase) => void;
+
+/** Configuration for one six-step workflow pass. */
+export interface WorkflowConfig {
+    /** The Claude model id for the plan step (ADR-0012: latest Opus-tier). */
+    readonly model: string;
+    /** Ticks to advance the restarted sim before observing the "after". */
+    readonly horizonTicks?: number;
+    /** Bound on step-3 fix attempts (an erroring write consumes one try). */
+    readonly maxPlanTries?: number;
+    /** Max output tokens per model turn. */
+    readonly maxTokens?: number;
+    /**
+     * Optional phase sink (ADR-0025). Called as the workflow crosses each phase
+     * so the session can push it over the subscribe stream for the UI's
+     * auto-switch. Kept as a plain callback so agent/ imports nothing from the
+     * protocol or DOM (ADR-0017).
+     */
+    readonly onPhase?: PhaseListener;
+}
+
+/** The outcome of the step-3 plan / self-correction sub-loop. */
+export interface PlanStepResult {
+    /** The model's final assistant text (its plan rationale). */
+    readonly finalText: string;
+    /** The tool names the model called in the sub-loop, in order. */
+    readonly toolCalls: readonly string[];
+    /** How many erroring-write fix attempts were consumed. */
+    readonly tries: number;
+    /** Whether the final draft compiles clean (no diagnostics). */
+    readonly diagnosticsCleared: boolean;
+    /** The diagnostics remaining on the draft when the sub-loop ended. */
+    readonly remainingDiagnostics: readonly PolicyDiagnostic[];
+}
+
+/** The result of a full six-step workflow pass. */
+export interface WorkflowResult {
+    /** The user request that kicked off the pass. */
+    readonly request: string;
+    /** The "before" observation, or null if the sim was not running at step 1. */
+    readonly before: TelemetrySummary | null;
+    /** The "after" observation, taken over the fixed horizon post-restart. */
+    readonly after: TelemetrySummary | null;
+    /** How many ticks the "after" window covers. */
+    readonly horizonTicks: number;
+    /** The step-3 plan / self-correction outcome. */
+    readonly plan: PlanStepResult;
+    /** Whether the draft compiled and was applied (step 4). */
+    readonly applied: boolean;
+    /** If the apply was blocked, the diagnostics that blocked it. */
+    readonly applyDiagnostics?: readonly PolicyDiagnostic[];
+    /** The before/after findings narrative (strictly factual — ADR-0014). */
+    readonly reportText: string;
+}
+
+/**
+ * Run one fixed six-step pass for a request. The app drives steps 1, 2, 4, 5, 6
+ * as direct in-process calls; step 3 is the single model call. Terminates with a
+ * before/after findings report; never auto-retries on the metric outcome.
+ *
+ * @param client the Messages client (real Anthropic client or a test double)
+ * @param ctx the live session / compiler / draft the workflow acts on
+ * @param request the user request that kicks off the pass
+ * @param config the model id and loop bounds
+ * @returns the before/after observations, the plan outcome, and the report
+ */
+export async function runWorkflow(
+    client: MessagesClient,
+    ctx: AgentContext,
+    request: string,
+    config: WorkflowConfig,
+): Promise<WorkflowResult> {
+    const horizonTicks = config.horizonTicks ?? DEFAULT_HORIZON_TICKS;
+    const emit = (phase: WorkflowPhase): void => config.onPhase?.(phase);
+
+    // step 1 — observe (only meaningful if the sim is actually running).
+    emit("observing");
+    const before = ctx.session.isRunning()
+        ? ctx.session.getTelemetry().summary()
+        : null;
+
+    // step 2 — read the current working draft (the tool reads ctx.draft).
+    const readResult = await executeTool(ctx, "readPolicy", {});
+    const policyBefore =
+        readResult.ok && isSource(readResult.data)
+            ? readResult.data.source
+            : ctx.draft.source;
+
+    // step 3 — plan: the single model call, with self-correction (deliverable D).
+    // emits `editing` the first time the model writes the policy (ADR-0025).
+    emit("planning");
+    const plan = await runPlanStep(client, ctx, request, before, policyBefore, {
+        model: config.model,
+        maxPlanTries: config.maxPlanTries ?? DEFAULT_MAX_PLAN_TRIES,
+        maxTokens: config.maxTokens ?? DEFAULT_MAX_TOKENS,
+        onPhase: config.onPhase,
+    });
+
+    // step 4 + 5 — apply (compiler-gated) and wait for it to land.
+    emit("applying");
+    const apply = await ctx.session.applyPolicy({ dsl: ctx.draft.source });
+    if (!apply.ok) {
+        // a blocked apply is terminal for this pass (ADR-0025 `reported`).
+        emit("reported");
+        // the compile gate rejected the draft: the previous policy keeps running
+        // (ADR-0015). Report before + why the apply was blocked; no restart.
+        return {
+            request,
+            before,
+            after: null,
+            horizonTicks,
+            plan,
+            applied: false,
+            applyDiagnostics: apply.diagnostics,
+            reportText: buildBlockedReport(request, plan, apply.diagnostics),
+        };
+    }
+
+    // step 6 — restart on the same seed, advance the horizon, observe the after.
+    emit("running");
+    ctx.session.restartRun();
+    for (let t = 0; t < horizonTicks; t += 1) {
+        ctx.session.tickOnce();
+    }
+    const after = ctx.session.getTelemetry().summary();
+
+    emit("reported");
+    return {
+        request,
+        before,
+        after,
+        horizonTicks,
+        plan,
+        applied: true,
+        reportText: buildReport(request, before, after, horizonTicks, plan),
+    };
+}
+
+/** Bounds for the step-3 sub-loop, resolved from {@link WorkflowConfig}. */
+interface PlanStepBounds {
+    readonly model: string;
+    readonly maxPlanTries: number;
+    readonly maxTokens: number;
+    /** Phase sink; the sub-loop emits `editing` on the first writePolicy. */
+    readonly onPhase?: PhaseListener;
+}
+
+/**
+ * Step 3 — the plan / self-correction sub-loop (deliverable D, the "AI grapples
+ * with the language" beat). Offers ONLY writePolicy / getDiagnostics /
+ * getDocumentation; the app owns observe/read/apply/restart. After every
+ * writePolicy the app AUTO-RUNS getDiagnostics and folds the result into the
+ * tool_result, so the model always sees real language-service diagnostics
+ * without having to ask. An erroring write consumes one try; the loop ends when
+ * the model stops calling tools or the try-bound is exhausted (step 4's compile
+ * gate is the backstop for a still-dirty draft).
+ *
+ * The pushed WPL syntax ({@link PLAN_STEP_SYNTAX}) is injected here via the
+ * system suffix — the "known-needs pushed into the edit step" half of the split.
+ */
+async function runPlanStep(
+    client: MessagesClient,
+    ctx: AgentContext,
+    request: string,
+    before: TelemetrySummary | null,
+    policyBefore: string,
+    bounds: PlanStepBounds,
+): Promise<PlanStepResult> {
+    // step 3 offers only the edit/diagnose/pull tools — not observe/apply/restart.
+    const planTools = AGENT_TOOLS.filter((tool) =>
+        PLAN_STEP_TOOL_NAMES.has(tool.name),
+    ) as Tool[];
+
+    const system = `${SYSTEM_PRIMER}\n\n${PLAN_STEP_SYNTAX}`;
+    const observed =
+        before === null
+            ? "The simulation is not currently running, so there is no telemetry to observe yet."
+            : `Current telemetry (factual symptoms only):\n${JSON.stringify(before, null, 2)}`;
+    const task = `${request}\n\n${observed}\n\nThe current policy is:\n\n${policyBefore}\n\nReason about what to change, then call writePolicy with the full revised policy. After each writePolicy you will receive real diagnostics; if there are errors, fix them and write again. When the policy is clean and you are satisfied, stop and briefly explain your change.`;
+
+    const messages: MessageParam[] = [{ role: "user", content: task }];
+    const toolCalls: string[] = [];
+    let tries = 0;
+    let lastDiagnostics: readonly PolicyDiagnostic[] = [];
+    let emittedEditing = false;
+
+    for (
+        let iteration = 0;
+        iteration < PLAN_LOOP_ITERATION_CAP;
+        iteration += 1
+    ) {
+        const response = await client.messages.create({
+            model: bounds.model,
+            max_tokens: bounds.maxTokens,
+            system,
+            tools: planTools,
+            messages,
+        });
+        messages.push({ role: "assistant", content: response.content });
+
+        const toolUses = response.content.filter(
+            (block) => block.type === "tool_use",
+        );
+        if (response.stop_reason !== "tool_use" || toolUses.length === 0) {
+            // the model is satisfied: refresh diagnostics for an accurate report.
+            lastDiagnostics = await currentDiagnostics(ctx);
+            return {
+                finalText: collectText(response),
+                toolCalls,
+                tries,
+                diagnosticsCleared: lastDiagnostics.length === 0,
+                remainingDiagnostics: lastDiagnostics,
+            };
+        }
+
+        const toolResults: ToolResultBlockParam[] = [];
+        for (const toolUse of toolUses) {
+            toolCalls.push(toolUse.name);
+            const input = (toolUse.input as Record<string, unknown>) ?? {};
+            const result = await executeTool(ctx, toolUse.name, input);
+
+            if (toolUse.name === "writePolicy") {
+                // first write → the AI is editing: flip the UI to the editor.
+                if (!emittedEditing) {
+                    bounds.onPhase?.("editing");
+                    emittedEditing = true;
+                }
+                // app auto-runs diagnostics after every write and folds them in.
+                lastDiagnostics = await currentDiagnostics(ctx);
+                if (lastDiagnostics.length > 0) {
+                    tries += 1;
+                }
+                toolResults.push({
+                    type: "tool_result",
+                    tool_use_id: toolUse.id,
+                    content: JSON.stringify({
+                        written: result.ok,
+                        diagnostics: lastDiagnostics,
+                    }),
+                });
+                continue;
+            }
+
+            toolResults.push({
+                type: "tool_result",
+                tool_use_id: toolUse.id,
+                content: JSON.stringify(
+                    result.ok ? result.data : { error: result.error },
+                ),
+                ...(result.ok ? {} : { is_error: true }),
+            });
+        }
+        messages.push({ role: "user", content: toolResults });
+
+        // try-bound: stop re-fixing once the erroring-write budget is spent.
+        if (tries >= bounds.maxPlanTries && lastDiagnostics.length > 0) {
+            return {
+                finalText: "",
+                toolCalls,
+                tries,
+                diagnosticsCleared: false,
+                remainingDiagnostics: lastDiagnostics,
+            };
+        }
+    }
+
+    lastDiagnostics = await currentDiagnostics(ctx);
+    return {
+        finalText: "",
+        toolCalls,
+        tries,
+        diagnosticsCleared: lastDiagnostics.length === 0,
+        remainingDiagnostics: lastDiagnostics,
+    };
+}
+
+/** The tools offered in step 3 — edit, diagnose, and pull docs only. */
+const PLAN_STEP_TOOL_NAMES: ReadonlySet<string> = new Set([
+    "writePolicy",
+    "getDiagnostics",
+    "getDocumentation",
+]);
+
+/** Run the real language-service diagnostics for the current draft. */
+async function currentDiagnostics(
+    ctx: AgentContext,
+): Promise<readonly PolicyDiagnostic[]> {
+    const result = await ctx.compiler.apply(ctx.draft.source);
+    return result.ok ? [] : result.diagnostics;
+}
+
+/** Concatenate the text blocks of an assistant message into a single string. */
+function collectText(message: Message): string {
+    return message.content
+        .filter((block) => block.type === "text")
+        .map((block) => block.text)
+        .join("");
+}
+
+/** Narrow a tool-result payload to the readPolicy shape. */
+function isSource(data: unknown): data is { source: string } {
+    return (
+        typeof data === "object" &&
+        data !== null &&
+        typeof (data as { source?: unknown }).source === "string"
+    );
+}
+
+/**
+ * Build the before/after findings report — strictly factual (ADR-0014). Reports
+ * the plan rationale and the metric deltas; it does not editorialize on whether
+ * the change was "good" beyond stating the numbers.
+ */
+function buildReport(
+    request: string,
+    before: TelemetrySummary | null,
+    after: TelemetrySummary,
+    horizonTicks: number,
+    plan: PlanStepResult,
+): string {
+    const lines: string[] = [];
+    lines.push(`Request: ${request}`);
+    lines.push("");
+    if (plan.finalText.length > 0) {
+        lines.push(`Plan: ${plan.finalText}`);
+        lines.push("");
+    }
+    lines.push(
+        `Applied the revised policy and restarted on the same seed; observed ${horizonTicks} ticks.`,
+    );
+    if (before === null) {
+        lines.push(
+            "No 'before' telemetry was available (the sim was not running at the start of this pass).",
+        );
+        lines.push("");
+        lines.push(`After:\n${JSON.stringify(after, null, 2)}`);
+        return lines.join("\n");
+    }
+    lines.push("");
+    lines.push("Before/after (factual):");
+    lines.push(
+        formatDelta(
+            "Fulfillment rate %",
+            before.ordersService.fulfillmentRatePct,
+            after.ordersService.fulfillmentRatePct,
+        ),
+    );
+    lines.push(
+        formatDelta(
+            "Avg latency (ticks)",
+            before.ordersService.avgLatencyTicks,
+            after.ordersService.avgLatencyTicks,
+        ),
+    );
+    lines.push(
+        formatDelta(
+            "Fulfilled/min",
+            before.ordersService.fulfilledPerMin,
+            after.ordersService.fulfilledPerMin,
+        ),
+    );
+    lines.push(
+        formatDelta(
+            "Avg battery %",
+            before.batteryHealth.avgBatteryPct,
+            after.batteryHealth.avgBatteryPct,
+        ),
+    );
+    lines.push(
+        formatDelta(
+            "Dead robots",
+            before.batteryHealth.deadCount,
+            after.batteryHealth.deadCount,
+        ),
+    );
+    return lines.join("\n");
+}
+
+/** Report for a pass whose apply was blocked by the compiler (no restart). */
+function buildBlockedReport(
+    request: string,
+    plan: PlanStepResult,
+    diagnostics: readonly PolicyDiagnostic[],
+): string {
+    const lines: string[] = [];
+    lines.push(`Request: ${request}`);
+    lines.push("");
+    if (plan.finalText.length > 0) {
+        lines.push(`Plan: ${plan.finalText}`);
+        lines.push("");
+    }
+    lines.push(
+        `The revised policy did not compile, so it was not applied and the previous policy is still running. ${diagnostics.length} diagnostic(s):`,
+    );
+    for (const diag of diagnostics) {
+        lines.push(`- ${diag.message}`);
+    }
+    return lines.join("\n");
+}
+
+/** Format one metric's before → after delta line. */
+function formatDelta(label: string, before: number, after: number): string {
+    const delta = after - before;
+    const sign = delta > 0 ? "+" : "";
+    return `- ${label}: ${round(before)} → ${round(after)} (${sign}${round(delta)})`;
+}
+
+/** Round to two decimals for readable report numbers. */
+function round(n: number): number {
+    return Math.round(n * 100) / 100;
+}

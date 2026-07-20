@@ -369,6 +369,56 @@ describe("HarnessSession.tickOnce", () => {
     });
 });
 
+describe("HarnessSession telemetry wiring", () => {
+    it("records one telemetry tick per advanced tick", async () => {
+        const session = new HarnessSession();
+        await session.init();
+        session.startRun();
+        for (let t = 0; t < 15; t += 1) {
+            session.tickOnce();
+        }
+        expect(session.getTelemetry().tickCount()).toBe(15);
+    });
+
+    it("does not record telemetry while not running", () => {
+        const session = new HarnessSession();
+        // tickOnce is a no-op when idle, so nothing is recorded.
+        session.tickOnce();
+        expect(session.getTelemetry().tickCount()).toBe(0);
+    });
+
+    it("resets telemetry history on restart so it is scoped to the run", async () => {
+        const session = new HarnessSession();
+        await session.init();
+        session.startRun();
+        for (let t = 0; t < 10; t += 1) {
+            session.tickOnce();
+        }
+        expect(session.getTelemetry().tickCount()).toBe(10);
+
+        session.restartRun();
+        // the fresh sim starts with an empty history.
+        expect(session.getTelemetry().tickCount()).toBe(0);
+        session.tickOnce();
+        expect(session.getTelemetry().tickCount()).toBe(1);
+    });
+
+    it("computes a factual summary from recorded history", async () => {
+        const session = new HarnessSession();
+        await session.init();
+        session.startRun();
+        for (let t = 0; t < 30; t += 1) {
+            session.tickOnce();
+        }
+        const summary = session.getTelemetry().summary();
+        // the four diagnostic groups are present and numeric (ADR-0010/0014).
+        expect(summary.batteryHealth.avgBatteryPct).toBeGreaterThan(0);
+        expect(summary.ordersService.fulfillmentRatePct).toBeGreaterThanOrEqual(
+            0,
+        );
+    });
+});
+
 describe("HarnessSession events", () => {
     it("delivers emitted events to listeners until unsubscribed", () => {
         const session = new HarnessSession();

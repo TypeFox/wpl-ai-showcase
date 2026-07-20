@@ -1,0 +1,268 @@
+import { describe, expect, it } from "vitest";
+import { DEFAULT_POLICY_WPL } from "../src/default-policy.js";
+import { HarnessSession } from "../src/session.js";
+import {
+    createAgentContext,
+    PLAN_STEP_SYNTAX,
+    runWorkflow,
+    type MessagesClient,
+    type WorkflowPhase,
+} from "../src/agent/index.js";
+import type {
+    Message,
+    MessageCreateParams,
+} from "@anthropic-ai/sdk/resources/messages";
+
+/**
+ * A scripted Messages client for the six-step workflow: returns queued responses
+ * in order and captures each call's params. Only the model HTTP call is faked —
+ * every tool executes against the real sim / language services.
+ */
+class ScriptedClient implements MessagesClient {
+    readonly calls: MessageCreateParams[] = [];
+    private readonly queue: Message[];
+
+    constructor(responses: Message[]) {
+        this.queue = [...responses];
+    }
+
+    messages = {
+        create: (params: MessageCreateParams): Promise<Message> => {
+            this.calls.push(params);
+            const next = this.queue.shift();
+            if (next === undefined) {
+                throw new Error("ScriptedClient: no queued response");
+            }
+            return Promise.resolve(next);
+        },
+    };
+}
+
+function toolUseMessage(
+    id: string,
+    name: string,
+    input: Record<string, unknown>,
+): Message {
+    return {
+        id: `msg_${id}`,
+        type: "message",
+        role: "assistant",
+        model: "test-model",
+        stop_reason: "tool_use",
+        stop_sequence: null,
+        usage: {} as Message["usage"],
+        content: [{ type: "tool_use", id: `toolu_${id}`, name, input }],
+    } as Message;
+}
+
+function textMessage(id: string, text: string): Message {
+    return {
+        id: `msg_${id}`,
+        type: "message",
+        role: "assistant",
+        model: "test-model",
+        stop_reason: "end_turn",
+        stop_sequence: null,
+        usage: {} as Message["usage"],
+        content: [{ type: "text", text, citations: null }],
+    } as Message;
+}
+
+/** A small clean policy the model "writes" to replace the running one. */
+const CLEAN_POLICY =
+    'rule "hold" when true { yield }\ndefault { pickupIncomingDelivery() }';
+/** A policy that fails real language-service diagnostics (missing guard expr). */
+const BROKEN_POLICY = 'rule "broken" when { charge() }';
+
+async function runningSession(): Promise<HarnessSession> {
+    const session = new HarnessSession();
+    await session.init();
+    session.startRun();
+    for (let t = 0; t < 20; t += 1) {
+        session.tickOnce();
+    }
+    return session;
+}
+
+describe("six-step workflow (the demo control structure)", () => {
+    it("drives observe -> read -> plan -> apply -> restart -> observe in one pass", async () => {
+        const session = await runningSession();
+        const ctx = createAgentContext(session, DEFAULT_POLICY_WPL);
+
+        // step 3 model: write a clean policy, then finish with findings text.
+        const client = new ScriptedClient([
+            toolUseMessage("1", "writePolicy", { source: CLEAN_POLICY }),
+            textMessage("2", "Held work and prioritized put-away."),
+        ]);
+
+        const result = await runWorkflow(client, ctx, "Improve delivery.", {
+            model: "test-model",
+            horizonTicks: 30,
+        });
+
+        // before was observed by the APP (sim was running), after over the horizon.
+        expect(result.before).not.toBeNull();
+        expect(result.after).not.toBeNull();
+        expect(result.horizonTicks).toBe(30);
+        // the clean policy the model wrote is what got applied + restarted.
+        expect(result.applied).toBe(true);
+        expect(ctx.draft.source).toBe(CLEAN_POLICY);
+        expect(session.getState().runId).toBe("run-2");
+        expect(session.getState().status).toBe("running");
+        // one pass terminates with a before/after report; no auto-retry.
+        expect(result.reportText).toMatch(/Before\/after/);
+        expect(result.reportText).toMatch(/Improve delivery/);
+    });
+
+    it("step 3 offers only the edit/diagnose/pull tools, with pushed syntax", async () => {
+        const session = await runningSession();
+        const ctx = createAgentContext(session, DEFAULT_POLICY_WPL);
+        const client = new ScriptedClient([
+            toolUseMessage("1", "writePolicy", { source: CLEAN_POLICY }),
+            textMessage("2", "done."),
+        ]);
+
+        await runWorkflow(client, ctx, "tune it", { model: "test-model" });
+
+        const planCall = client.calls[0];
+        const toolNames = (planCall?.tools ?? []).map((t) => t.name).sort();
+        expect(toolNames).toEqual([
+            "getDiagnostics",
+            "getDocumentation",
+            "writePolicy",
+        ]);
+        // observe/apply/restart are NOT tools in step 3 — the app owns them.
+        expect(toolNames).not.toContain("getTelemetrySummary");
+        expect(toolNames).not.toContain("applyAndRestart");
+        // PLAN_STEP_SYNTAX is injected into the plan-step system prompt.
+        expect(planCall?.system).toContain(PLAN_STEP_SYNTAX);
+    });
+
+    it("self-corrects: broken write -> real diagnostics -> clean write (D)", async () => {
+        const session = await runningSession();
+        const ctx = createAgentContext(session, DEFAULT_POLICY_WPL);
+
+        // model writes broken first, then (after seeing diagnostics) writes clean.
+        const client = new ScriptedClient([
+            toolUseMessage("1", "writePolicy", { source: BROKEN_POLICY }),
+            toolUseMessage("2", "writePolicy", { source: CLEAN_POLICY }),
+            textMessage("3", "Fixed the guard and applied."),
+        ]);
+
+        const result = await runWorkflow(client, ctx, "improve", {
+            model: "test-model",
+            horizonTicks: 10,
+        });
+
+        // one erroring write consumed one try; the final draft is clean + applied.
+        expect(result.plan.tries).toBe(1);
+        expect(result.plan.diagnosticsCleared).toBe(true);
+        expect(result.applied).toBe(true);
+        expect(ctx.draft.source).toBe(CLEAN_POLICY);
+
+        // the app auto-ran diagnostics after the broken write (model never asked).
+        expect(result.plan.toolCalls).toEqual(["writePolicy", "writePolicy"]);
+        // the broken-write tool_result carried diagnostics back to the model:
+        // the second model call must have received a tool_result mentioning them.
+        const secondCall = client.calls[1];
+        const payload = JSON.stringify(secondCall?.messages ?? []);
+        expect(payload).toMatch(/tool_result/);
+        expect(payload).toMatch(/diagnostics/);
+        // and the diagnostics were real (the broken guard produced a parser
+        // message); the tool_result content is a JSON string, so quotes escape.
+        expect(payload).toMatch(/message/);
+        expect(payload).toMatch(/Expecting/);
+    });
+
+    it("blocks the apply when the draft never compiles clean (try-bound spent)", async () => {
+        const session = await runningSession();
+        const ctx = createAgentContext(session, DEFAULT_POLICY_WPL);
+
+        // model keeps writing broken policies; bound at 2 tries.
+        const client = new ScriptedClient([
+            toolUseMessage("1", "writePolicy", { source: BROKEN_POLICY }),
+            toolUseMessage("2", "writePolicy", { source: BROKEN_POLICY }),
+            toolUseMessage("3", "writePolicy", { source: BROKEN_POLICY }),
+        ]);
+
+        const result = await runWorkflow(client, ctx, "improve", {
+            model: "test-model",
+            maxPlanTries: 2,
+        });
+
+        // the sub-loop stopped at the bound; step 4's compile gate rejected apply.
+        expect(result.plan.diagnosticsCleared).toBe(false);
+        expect(result.applied).toBe(false);
+        expect(result.applyDiagnostics?.length).toBeGreaterThan(0);
+        expect(result.after).toBeNull();
+        // previous policy is still running — no restart happened.
+        expect(session.getState().runId).toBe("run-1");
+        expect(result.reportText).toMatch(/did not compile/);
+    });
+
+    it("emits phase events in order to drive the UI auto-switch (ADR-0025)", async () => {
+        const session = await runningSession();
+        const ctx = createAgentContext(session, DEFAULT_POLICY_WPL);
+        const client = new ScriptedClient([
+            toolUseMessage("1", "writePolicy", { source: CLEAN_POLICY }),
+            textMessage("2", "done."),
+        ]);
+
+        const phases: WorkflowPhase[] = [];
+        await runWorkflow(client, ctx, "improve", {
+            model: "test-model",
+            horizonTicks: 5,
+            onPhase: (p) => phases.push(p),
+        });
+
+        // the full happy-path phase sequence: observe -> plan -> edit -> apply
+        // -> run -> report. `editing` fires on the first writePolicy.
+        expect(phases).toEqual([
+            "observing",
+            "planning",
+            "editing",
+            "applying",
+            "running",
+            "reported",
+        ]);
+    });
+
+    it("a blocked apply still terminates with a `reported` phase (no `running`)", async () => {
+        const session = await runningSession();
+        const ctx = createAgentContext(session, DEFAULT_POLICY_WPL);
+        const client = new ScriptedClient([
+            toolUseMessage("1", "writePolicy", { source: BROKEN_POLICY }),
+        ]);
+
+        const phases: WorkflowPhase[] = [];
+        await runWorkflow(client, ctx, "improve", {
+            model: "test-model",
+            maxPlanTries: 1,
+            onPhase: (p) => phases.push(p),
+        });
+
+        expect(phases).toContain("applying");
+        expect(phases.at(-1)).toBe("reported");
+        // no restart happened, so the sim never re-entered the `running` phase.
+        expect(phases).not.toContain("running");
+    });
+
+    it("observes no 'before' when the sim is not running at step 1", async () => {
+        const session = new HarnessSession();
+        await session.init();
+        const ctx = createAgentContext(session, DEFAULT_POLICY_WPL);
+        const client = new ScriptedClient([
+            toolUseMessage("1", "writePolicy", { source: CLEAN_POLICY }),
+            textMessage("2", "applied."),
+        ]);
+
+        const result = await runWorkflow(client, ctx, "start improving", {
+            model: "test-model",
+            horizonTicks: 5,
+        });
+
+        expect(result.before).toBeNull();
+        expect(result.applied).toBe(true);
+        expect(result.reportText).toMatch(/No 'before' telemetry/);
+    });
+});
