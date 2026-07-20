@@ -193,6 +193,65 @@ describe("createHarnessClient", () => {
         await expect(pending).rejects.toThrow("nope");
     });
 
+    it("sends requestImprovement params and resolves the workflow result", async () => {
+        const socket = new FakeSocket();
+        const client = createHarnessClient("ws://test", {
+            socketFactory: () => socket,
+        });
+        socket.fireOpen();
+
+        const pending = client.requestImprovement({
+            request: "improve delivery",
+            policySource: "policy {}",
+        });
+        const request = socket.lastRequest();
+        expect(request.method).toBe("requestImprovement");
+        expect(request.params).toEqual({
+            request: "improve delivery",
+            policySource: "policy {}",
+        });
+
+        const result = {
+            request: "improve delivery",
+            before: null,
+            after: null,
+            horizonTicks: 0,
+            plan: {
+                finalText: "",
+                toolCalls: [],
+                tries: 0,
+                diagnosticsCleared: true,
+                remainingDiagnostics: [],
+            },
+            applied: false,
+            reportText: "before/after findings",
+        };
+        socket.fireMessage(encode({ id: request.id, result }));
+        await expect(pending).resolves.toEqual(result);
+    });
+
+    it("delivers workflow phase events to subscribers for the auto-switch", () => {
+        const socket = new FakeSocket();
+        const client = createHarnessClient("ws://test", {
+            socketFactory: () => socket,
+        });
+        socket.fireOpen();
+
+        const phases: string[] = [];
+        client.subscribe((event) => {
+            if (event.kind === "workflow") {
+                phases.push(event.phase);
+            }
+        });
+
+        const notification: RpcNotification = {
+            method: "event",
+            params: { kind: "workflow", phase: "editing" },
+        };
+        socket.fireMessage(encode(notification));
+        expect(phases).toEqual(["editing"]);
+    });
+
     it("delivers event-stream notifications to subscribers", () => {
         const socket = new FakeSocket();
         const client = createHarnessClient("ws://test", {

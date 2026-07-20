@@ -19,7 +19,12 @@ vi.mock("wpl-harness-client", () => ({
             status: "connecting",
             startRun: () => Promise.resolve({ status: "running", tick: 0 }),
             stopRun: () => Promise.resolve({ status: "stopped", tick: 0 }),
+            restartRun: () => Promise.resolve({ status: "running", tick: 0 }),
             getState: () => Promise.resolve({ status: "idle", tick: 0 }),
+            setScenario: () => Promise.resolve({ status: "idle", tick: 0 }),
+            setSpeed: () => Promise.resolve({ status: "idle", tick: 0 }),
+            reseed: () => Promise.resolve({ status: "idle", tick: 0 }),
+            requestImprovement: () => Promise.resolve({ reportText: "" }),
             subscribe: () => () => undefined,
             close: () => undefined,
         };
@@ -30,11 +35,18 @@ vi.mock("wpl-harness-client", () => ({
 const { ConnectionStatus } = await import(
     "../src/renderer/src/components/ConnectionStatus"
 );
+const { HarnessProvider } = await import(
+    "../src/renderer/src/harness/HarnessProvider"
+);
 const { act } = await import("react");
 
 describe("ConnectionStatus", () => {
     it("shows connecting initially and connected after the client connects", () => {
-        render(<ConnectionStatus />);
+        render(
+            <HarnessProvider>
+                <ConnectionStatus />
+            </HarnessProvider>,
+        );
         const el = screen.getByTestId("harness-status");
         expect(el.getAttribute("data-status")).toBe("connecting");
         expect(el.textContent).toContain("connecting");

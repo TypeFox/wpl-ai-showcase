@@ -1,6 +1,11 @@
 import { describe, test, expect, vi } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, act } from "@testing-library/react";
+import type { HarnessEvent } from "wpl-harness-server/protocol";
 import { App } from "../src/renderer/src/App";
+
+// captured subscribe callback so a test can push workflow phase events and
+// assert the two-pane auto-switch (ADR-0016, ADR-0025).
+let capturedOnEvent: ((event: HarnessEvent) => void) | undefined;
 
 // the WPL editor stack (monaco-languageclient extended mode + the LS web-worker)
 // pulls in browser-only modules that do not load under jsdom, so stub the boot
@@ -18,8 +23,18 @@ vi.mock("wpl-harness-client", () => ({
         status: "connecting",
         startRun: () => Promise.resolve({ status: "running", tick: 0 }),
         stopRun: () => Promise.resolve({ status: "stopped", tick: 0 }),
+        restartRun: () => Promise.resolve({ status: "running", tick: 0 }),
         getState: () => Promise.resolve({ status: "idle", tick: 0 }),
-        subscribe: () => () => undefined,
+        setScenario: () => Promise.resolve({ status: "idle", tick: 0 }),
+        setSpeed: () => Promise.resolve({ status: "idle", tick: 0 }),
+        reseed: () => Promise.resolve({ status: "idle", tick: 0 }),
+        requestImprovement: () => Promise.resolve({ reportText: "" }),
+        subscribe: (onEvent: (event: HarnessEvent) => void) => {
+            capturedOnEvent = onEvent;
+            return () => {
+                capturedOnEvent = undefined;
+            };
+        },
         close: () => undefined,
     }),
 }));
@@ -51,6 +66,26 @@ describe("two-pane application shell", () => {
         render(<App />);
         fireEvent.click(screen.getByRole("tab", { name: "Policy Editor" }));
         fireEvent.click(screen.getByRole("tab", { name: "Simulation" }));
+        expect(screen.getByTestId("sim-view")).toBeTruthy();
+        expect(screen.queryByTestId("editor-view")).toBeNull();
+    });
+
+    test("a workflow phase event auto-switches the right pane (ADR-0025)", () => {
+        render(<App />);
+        // starts on the sim.
+        expect(screen.getByTestId("sim-view")).toBeTruthy();
+
+        // the AI enters the editing phase → the editor surfaces.
+        act(() => {
+            capturedOnEvent?.({ kind: "workflow", phase: "editing" });
+        });
+        expect(screen.getByTestId("editor-view")).toBeTruthy();
+        expect(screen.queryByTestId("sim-view")).toBeNull();
+
+        // it restarts the sim → the pane flips back.
+        act(() => {
+            capturedOnEvent?.({ kind: "workflow", phase: "running" });
+        });
         expect(screen.getByTestId("sim-view")).toBeTruthy();
         expect(screen.queryByTestId("editor-view")).toBeNull();
     });

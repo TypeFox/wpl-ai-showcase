@@ -1,4 +1,4 @@
-import { useHarnessConnection } from "../harness/useHarnessConnection";
+import { useHarness } from "../harness/HarnessProvider";
 
 // visible confirmation that the thin client reached the harness server over the
 // WebSocket seam (ADR-0017). Renders in BOTH the Electron renderer and the web
@@ -16,7 +16,7 @@ const STATUS_LABEL = {
  * signal: when the seam works, the page shows "connected ✓".
  */
 export function ConnectionStatus(): React.JSX.Element {
-    const { status, url } = useHarnessConnection();
+    const { status, url } = useHarness();
     return (
         <p
             className="harness-status"

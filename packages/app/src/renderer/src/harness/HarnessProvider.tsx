@@ -1,0 +1,204 @@
+import {
+    createContext,
+    useContext,
+    useEffect,
+    useMemo,
+    useRef,
+    useState,
+} from "react";
+import {
+    createHarnessClient,
+    type ConnectionStatus,
+    type HarnessClient,
+} from "wpl-harness-client";
+import type {
+    HarnessState,
+    RequestImprovementParams,
+    ScenarioConfig,
+    SpeedConfig,
+    WireWorkflowResult,
+    WorkflowPhaseName,
+} from "wpl-harness-server/protocol";
+import { resolveHarnessUrl } from "./resolveHarnessUrl";
+
+// the single owner of the harness WebSocket seam for the renderer (ADR-0017).
+// The whole shell shares ONE connection through here: the sim tick stream, the
+// connection status, and the six-step workflow feed (phase transitions + the
+// before/after report). Phase events drive the two-pane auto-switch (ADR-0016);
+// consumers read everything via `useHarness`. The AI tool surface never reaches
+// this seam — these are the coarse verbs only.
+
+/** The two most recent tick snapshots plus the wall-clock time of the latest. */
+export interface TickWindow {
+    /** The prior tick's state (equal to `current` before the first tick). */
+    readonly prev: HarnessState;
+    /** The most recent tick's state. */
+    readonly current: HarnessState;
+    /** Timestamp (ms) at which `current` arrived, for interpolation. */
+    readonly at: number;
+}
+
+/** The harness state + verbs shared across the renderer shell. */
+export interface HarnessContextValue {
+    /** The live connection status. */
+    readonly status: ConnectionStatus;
+    /** The resolved harness URL the client connected to. */
+    readonly url: string;
+    /** Whether the sim tick loop is currently live. */
+    readonly running: boolean;
+    /** The latest tick window, or undefined before the first snapshot arrives. */
+    readonly window: TickWindow | undefined;
+    /** The latest full state snapshot (carries seed + scenario), if any. */
+    readonly state: HarnessState | undefined;
+    /** The latest pushed workflow phase, or null before any pass runs. */
+    readonly phase: WorkflowPhaseName | null;
+    /** The most recent completed improvement pass, or null before any pass. */
+    readonly lastResult: WireWorkflowResult | null;
+    start(): void;
+    stop(): void;
+    /**
+     * Restart the run from the pinned seed, retaining the presenter scenario
+     * dials (not a reset to defaults). Immediately resumes running.
+     */
+    restart(): void;
+    /**
+     * Re-roll the pinned workload seed (ADR-0011). Presenter-only — the AI tool
+     * surface never reaches this seam.
+     */
+    reseed(): void;
+    /** Update the presenter scenario dials; takes effect on the next start. */
+    setScenario(config: ScenarioConfig): void;
+    /** Update the presenter speed (tick interval); takes effect on the next restart. */
+    setSpeed(config: SpeedConfig): void;
+    /** Run one scripted six-step improvement pass (ADR-0025). */
+    requestImprovement(
+        params: RequestImprovementParams,
+    ): Promise<WireWorkflowResult>;
+}
+
+const HarnessContext = createContext<HarnessContextValue | null>(null);
+
+/**
+ * Provides the shared harness client to the renderer shell. Opens exactly one
+ * WebSocket client for its lifetime, subscribes to the event stream, keeps a
+ * sliding window of the last two tick snapshots (so the render loop can
+ * interpolate), and tracks the latest workflow phase for the auto-switch.
+ */
+export function HarnessProvider({
+    children,
+}: {
+    readonly children: React.ReactNode;
+}): React.JSX.Element {
+    const url = resolveHarnessUrl(undefined, import.meta.env.VITE_HARNESS_URL);
+    const [status, setStatus] = useState<ConnectionStatus>("connecting");
+    const [running, setRunning] = useState(false);
+    const [window, setWindow] = useState<TickWindow | undefined>(undefined);
+    const [state, setState] = useState<HarnessState | undefined>(undefined);
+    const [phase, setPhase] = useState<WorkflowPhaseName | null>(null);
+    const [lastResult, setLastResult] = useState<WireWorkflowResult | null>(
+        null,
+    );
+
+    // the client is held in a ref so the control verbs can reach it without
+    // re-running the connection effect; the effect owns its full lifecycle.
+    const clientRef = useRef<HarnessClient | null>(null);
+
+    useEffect(() => {
+        const client = createHarnessClient(url, {
+            onStatusChange: (next) => {
+                setStatus(next);
+                if (next === "connected") {
+                    // confirm the request/response round-trip once connected.
+                    void client.getState();
+                }
+            },
+        });
+        clientRef.current = client;
+        const unsubscribe = client.subscribe((event) => {
+            // `tick` carries sim state; `workflow` carries a phase transition
+            // that drives the two-pane auto-switch (ADR-0016).
+            if (event.kind === "tick") {
+                setRunning(event.state.status === "running");
+                setState(event.state);
+                setWindow((prevWindow) => ({
+                    prev: prevWindow?.current ?? event.state,
+                    current: event.state,
+                    at: performance.now(),
+                }));
+                return;
+            }
+            if (event.kind === "workflow") {
+                setPhase(event.phase);
+            }
+        });
+        return () => {
+            unsubscribe();
+            client.close();
+            clientRef.current = null;
+        };
+    }, [url]);
+
+    const value = useMemo<HarnessContextValue>(() => {
+        // apply a control-verb result to the running/state mirrors.
+        const applyState = (next: HarnessState): void => {
+            setRunning(next.status === "running");
+            setState(next);
+        };
+        return {
+            status,
+            url,
+            running,
+            window,
+            state,
+            phase,
+            lastResult,
+            start: () => {
+                void clientRef.current?.startRun().then(applyState);
+            },
+            stop: () => {
+                void clientRef.current?.stopRun().then(applyState);
+            },
+            restart: () => {
+                void clientRef.current?.restartRun().then(applyState);
+            },
+            reseed: () => {
+                void clientRef.current?.reseed().then(setState);
+            },
+            setScenario: (config) => {
+                void clientRef.current?.setScenario(config).then(setState);
+            },
+            setSpeed: (config) => {
+                void clientRef.current?.setSpeed(config).then(setState);
+            },
+            requestImprovement: async (params) => {
+                const client = clientRef.current;
+                if (client === null) {
+                    throw new Error("harness client is not connected");
+                }
+                const result = await client.requestImprovement(params);
+                setLastResult(result);
+                return result;
+            },
+        };
+    }, [status, url, running, window, state, phase, lastResult]);
+
+    return (
+        <HarnessContext.Provider value={value}>
+            {children}
+        </HarnessContext.Provider>
+    );
+}
+
+/**
+ * Read the shared harness context. Throws if used outside a
+ * {@link HarnessProvider} so a wiring mistake fails loudly.
+ *
+ * @returns the shared harness state + verbs.
+ */
+export function useHarness(): HarnessContextValue {
+    const value = useContext(HarnessContext);
+    if (value === null) {
+        throw new Error("useHarness must be used within a HarnessProvider");
+    }
+    return value;
+}

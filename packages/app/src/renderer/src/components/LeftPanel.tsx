@@ -1,14 +1,27 @@
 // the left pane: the AI workflow + control surface. This is where the user
-// asks the agent for changes and watches the scripted workflow run. The agent
-// loop, telemetry summary, and controls land in later slices; this slice is a
-// labelled placeholder so the two-pane shell is complete through every layer.
+// asks the agent for changes and watches the scripted workflow run. It shows
+// the live connection, the current workflow phase, and the before/after
+// findings report from the most recent improvement pass (ADR-0025).
+import { useHarness } from "../harness/HarnessProvider";
 import { ConnectionStatus } from "./ConnectionStatus";
+import { WorkflowReport } from "./WorkflowReport";
+
+/** Human-readable label per workflow phase (matches the six-step workflow). */
+const PHASE_LABEL: Record<string, string> = {
+    observing: "Observing current metrics…",
+    planning: "Planning an improvement…",
+    editing: "Editing the policy…",
+    applying: "Applying the change…",
+    running: "Restarting the sim…",
+    reported: "Reported.",
+};
 
 /**
- * The left AI workflow + control panel. Placeholder content for the scaffold,
- * plus the live harness connection status (ADR-0017 seam).
+ * The left AI workflow + control panel: the live harness connection status, the
+ * current workflow phase, and the before/after findings report (ADR-0025).
  */
 export function LeftPanel(): React.JSX.Element {
+    const { phase, lastResult } = useHarness();
     return (
         <aside className="left-panel" data-testid="left-panel">
             <h1 className="left-panel-title">Warehouse Robotics Sim</h1>
@@ -18,10 +31,23 @@ export function LeftPanel(): React.JSX.Element {
             </section>
             <section className="left-panel-section">
                 <h2>AI Workflow</h2>
-                <p className="placeholder">
-                    Ask the agent to improve the policy — the scripted workflow
-                    lands in a later slice.
-                </p>
+                {phase === null ? (
+                    <p className="placeholder">
+                        Ask the agent to improve the policy — the scripted
+                        six-step workflow runs one pass and reports back.
+                    </p>
+                ) : (
+                    <p
+                        className="workflow-phase"
+                        data-testid="workflow-phase"
+                        data-phase={phase}
+                    >
+                        {PHASE_LABEL[phase] ?? phase}
+                    </p>
+                )}
+                {lastResult !== null ? (
+                    <WorkflowReport result={lastResult} />
+                ) : null}
             </section>
             <section className="left-panel-section">
                 <h2>Controls</h2>

@@ -2,6 +2,8 @@
 // can be unit-tested directly. The right pane shows the 3D sim XOR the Monaco
 // policy editor, one at a time (see ADR-0016).
 
+import type { WorkflowPhaseName } from "wpl-harness-server/protocol";
+
 /** The two mutually-exclusive surfaces the right pane can display. */
 export type RightTab = "sim" | "editor";
 
@@ -33,6 +35,30 @@ export function tabLabel(tab: RightTab): string {
             return "Simulation";
         case "editor":
             return "Policy Editor";
+    }
+}
+
+/**
+ * The right-pane tab a workflow phase should drive the surface to, or `null`
+ * when the phase implies no forced switch (ADR-0016: the pane follows AI
+ * activity). The AI's edit steps surface the editor; its observe/run steps
+ * surface the sim; the reasoning (`planning`) and terminal (`reported`) phases
+ * leave whatever pane is active in place so the switch is never jarring.
+ *
+ * @param phase the pushed workflow phase (ADR-0025).
+ * @returns the tab to switch to, or `null` to stay on the current tab.
+ */
+export function tabForPhase(phase: WorkflowPhaseName): RightTab | null {
+    switch (phase) {
+        case "editing":
+        case "applying":
+            return "editor";
+        case "observing":
+        case "running":
+            return "sim";
+        case "planning":
+        case "reported":
+            return null;
     }
 }
 

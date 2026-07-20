@@ -3,11 +3,13 @@ import {
     encode,
     type HarnessEvent,
     type HarnessState,
+    type RequestImprovementParams,
     type RpcMethod,
     type RpcRequest,
     type RpcResponse,
     type ScenarioConfig,
     type SpeedConfig,
+    type WireWorkflowResult,
 } from "wpl-harness-server/protocol";
 
 // the ONE shared WebSocket client for the harness seam (ADR-0017). This exact
@@ -71,6 +73,15 @@ export interface HarnessClient {
      * the human presenter's control; the AI never calls it.
      */
     reseed(): Promise<HarnessState>;
+    /**
+     * Run one scripted six-step improvement pass for the user's verbatim request
+     * (ADR-0025). Resolves with the before/after findings report; phase
+     * transitions arrive out-of-band on the {@link subscribe} stream as
+     * `workflow` events so the UI can auto-switch panes (ADR-0016).
+     */
+    requestImprovement(
+        params: RequestImprovementParams,
+    ): Promise<WireWorkflowResult>;
     /** Subscribe to the server event stream; returns an unsubscribe function. */
     subscribe(onEvent: (event: HarnessEvent) => void): () => void;
     /** Close the underlying socket. */
@@ -166,20 +177,22 @@ export function createHarnessClient(
     });
 
     // send a request and resolve with its correlated result (or reject on error).
-    const call = (
+    // most coarse verbs resolve to a `HarnessState`; `requestImprovement` resolves
+    // to a `WireWorkflowResult`, hence the result type parameter (default state).
+    const call = <T = HarnessState>(
         method: RpcMethod,
         params?: unknown,
-    ): Promise<HarnessState> => {
+    ): Promise<T> => {
         const id = String(nextId++);
         const request: RpcRequest =
             params === undefined ? { id, method } : { id, method, params };
-        return new Promise<HarnessState>((resolve, reject) => {
+        return new Promise<T>((resolve, reject) => {
             pending.set(id, (response) => {
                 if (response.error !== undefined) {
                     reject(new Error(response.error.message));
                     return;
                 }
-                resolve(response.result as HarnessState);
+                resolve(response.result as T);
             });
             send(encode(request));
         });
@@ -196,6 +209,8 @@ export function createHarnessClient(
         setScenario: (config) => call("setScenario", config),
         setSpeed: (config) => call("setSpeed", config),
         reseed: () => call("reseed"),
+        requestImprovement: (params) =>
+            call<WireWorkflowResult>("requestImprovement", params),
         subscribe: (onEvent) => {
             eventListeners.add(onEvent);
             send(encode({ id: String(nextId++), method: "subscribe" }));
