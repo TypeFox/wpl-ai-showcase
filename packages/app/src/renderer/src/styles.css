@@ -38,10 +38,23 @@ body {
 .left-panel {
     width: 320px;
     flex: 0 0 320px;
-    border-right: 1px solid var(--border);
     padding: 16px;
     overflow-y: auto;
     background: var(--panel);
+}
+
+.resize-divider {
+    flex: 0 0 5px;
+    cursor: col-resize;
+    background: var(--border);
+    transition: background 0.15s;
+    user-select: none;
+    touch-action: none;
+}
+
+.resize-divider:hover,
+.resize-divider:active {
+    background: var(--accent);
 }
 
 .left-panel-title {

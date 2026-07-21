@@ -18,7 +18,7 @@ export async function runCli(): Promise<void> {
 
     // verify api key is present
     if (!process.env["ANTHROPIC_API_KEY"]) {
-        throw new Error("Missing ANTHROPIC_API_KEY in environment")
+        throw new Error("Missing ANTHROPIC_API_KEY in environment");
     } else {
         console.log("Anthropic API key detected in environment");
     }

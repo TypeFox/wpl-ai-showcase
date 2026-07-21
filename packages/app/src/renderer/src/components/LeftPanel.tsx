@@ -23,7 +23,11 @@ const PHASE_LABEL: Record<string, string> = {
  * The left AI workflow + control panel: the live harness connection status, the
  * current workflow phase, and the before/after findings report (ADR-0025).
  */
-export function LeftPanel(): React.JSX.Element {
+export function LeftPanel({
+    style,
+}: {
+    style?: React.CSSProperties;
+}): React.JSX.Element {
     const { phase, logs, lastResult, requestImprovement } = useHarness();
     const { policySource, setPolicySource } = usePolicySource();
     const [request, setRequest] = useState("");
@@ -71,7 +75,7 @@ export function LeftPanel(): React.JSX.Element {
     };
 
     return (
-        <aside className="left-panel" data-testid="left-panel">
+        <aside className="left-panel" data-testid="left-panel" style={style}>
             <h1 className="left-panel-title">Warehouse Robotics Sim</h1>
             <section className="left-panel-section">
                 <h2>Harness</h2>

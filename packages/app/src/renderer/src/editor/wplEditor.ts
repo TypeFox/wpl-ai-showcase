@@ -83,9 +83,9 @@ function ensurePlatform(): Promise<void> {
                     "workbench.colorTheme": "Default Dark Modern",
                     // "editor.minimap.enabled": false,
                     "editor.fontSize": 13,
-                    'editor.guides.bracketPairsHorizontal': 'active',
-                    'editor.wordBasedSuggestions': 'off',
-                    'editor.experimental.asyncTokenization': true
+                    "editor.guides.bracketPairsHorizontal": "active",
+                    "editor.wordBasedSuggestions": "off",
+                    "editor.experimental.asyncTokenization": true,
                 }),
             },
             // contribute the WPL language + its TextMate grammar so highlighting
