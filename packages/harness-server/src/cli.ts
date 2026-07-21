@@ -1,4 +1,5 @@
 import { startHarnessServer } from "./server.js";
+import "@dotenvx/dotenvx/config";
 
 /**
  * Standalone entrypoint for the harness server. Reads `HARNESS_PORT` from the
@@ -8,10 +9,18 @@ import { startHarnessServer } from "./server.js";
  * channel via `process.send`, so the parent can hand it to the renderer.
  */
 export async function runCli(): Promise<void> {
+    // verify port
     const envPort = process.env["HARNESS_PORT"];
     const port = envPort === undefined ? 0 : Number.parseInt(envPort, 10);
     if (Number.isNaN(port)) {
         throw new Error(`invalid HARNESS_PORT: ${String(envPort)}`);
+    }
+
+    // verify api key is present
+    if (!process.env["ANTHROPIC_API_KEY"]) {
+        throw new Error("Missing ANTHROPIC_API_KEY in environment")
+    } else {
+        console.log("Anthropic API key detected in environment");
     }
 
     const server = await startHarnessServer({ port });

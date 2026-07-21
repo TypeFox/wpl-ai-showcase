@@ -5,7 +5,8 @@
 .beads-credential-key
 .beads/proxieddb/
 
-.env*
+.env
+.env.keys
 
 node_modules/
 

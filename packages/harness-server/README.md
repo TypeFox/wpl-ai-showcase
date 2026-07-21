@@ -53,12 +53,15 @@ change. Every state snapshot carries the pinned `seed` and the effective
 
 ## Instructions
 
-Start the server standalone (`HARNESS_PORT` is optional; omit for an
-OS-assigned ephemeral port):
+Ensure your ANTHROPIC_API_KEY is available in the environment in whatever means works, preferably via a **.env** file in the server root. This ensures the server is readily configurable for others to use with their own keys. We recommend using `dotenvx` to support automatic loading of **.env** files into your environment while also encrypting them at rest to protect your keys.
+
+Start the server standalone.
+You can specify `HARNESS_PORT` in your environment to get a specific port, but it's optional.
+You can omit it for an OS-assigned ephemeral port:
 
 ```bash
 npm run build
-HARNESS_PORT=8787 npm start   # → "harness listening on ws://localhost:8787"
+npm start   # → "harness listening on ws://localhost:8787", assuming HARNESS_PORT=8787
 ```
 
 Run the tests with `npm test`.

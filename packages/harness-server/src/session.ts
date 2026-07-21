@@ -65,7 +65,9 @@ export type EventListener = (event: HarnessEvent) => void;
  * typing lets the concrete `Anthropic` satisfy the loop's {@link MessagesClient}.
  */
 const defaultClientFactory: MessagesClientFactory = () =>
-    new Anthropic() as unknown as MessagesClient;
+    new Anthropic({
+        apiKey: process.env.ANTHROPIC_API_KEY
+    }) as unknown as MessagesClient;
 
 /**
  * The pure, transport-free core of the harness. It owns the discrete
