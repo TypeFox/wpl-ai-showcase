@@ -81,8 +81,11 @@ function ensurePlatform(): Promise<void> {
             userConfiguration: {
                 json: JSON.stringify({
                     "workbench.colorTheme": "Default Dark Modern",
-                    "editor.minimap.enabled": false,
+                    // "editor.minimap.enabled": false,
                     "editor.fontSize": 13,
+                    'editor.guides.bracketPairsHorizontal': 'active',
+                    'editor.wordBasedSuggestions': 'off',
+                    'editor.experimental.asyncTokenization': true
                 }),
             },
             // contribute the WPL language + its TextMate grammar so highlighting
@@ -108,7 +111,7 @@ function ensurePlatform(): Promise<void> {
                                 {
                                     language: LANGUAGE_ID,
                                     scopeName: "source.wpl",
-                                    path: "./wpl.tmLanguage.json",
+                                    path: "/wpl.tmLanguage.json",
                                 },
                             ],
                         },

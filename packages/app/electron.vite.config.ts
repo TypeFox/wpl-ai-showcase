@@ -1,26 +1,43 @@
 import { resolve } from "node:path";
-import { defineConfig, externalizeDepsPlugin } from "electron-vite";
+import { defineConfig } from "electron-vite";
 import react from "@vitejs/plugin-react";
+import importMetaUrlPlugin from '@codingame/esbuild-import-meta-url-plugin';
 
 // electron-vite drives three separate builds — main process, preload script,
 // and the React renderer. externalizeDepsPlugin keeps node/electron deps out of
 // the main/preload bundles; the renderer is a normal Vite + React app.
 export default defineConfig({
     main: {
-        plugins: [externalizeDepsPlugin()],
+        plugins: [importMetaUrlPlugin],
         build: {
             rollupOptions: {
                 input: { index: resolve(__dirname, "src/main/index.ts") },
             },
+            externalizeDeps: true
         },
+        optimizeDeps: {
+            esbuildOptions: {
+                plugins: [
+                    importMetaUrlPlugin
+                ]
+            }
+        }
     },
     preload: {
-        plugins: [externalizeDepsPlugin()],
+        plugins: [importMetaUrlPlugin],
         build: {
             rollupOptions: {
                 input: { index: resolve(__dirname, "src/preload/index.ts") },
             },
+            externalizeDeps: true
         },
+        optimizeDeps: {
+            esbuildOptions: {
+                plugins: [
+                    importMetaUrlPlugin
+                ]
+            }
+        }
     },
     renderer: {
         root: resolve(__dirname, "src/renderer"),
@@ -38,7 +55,9 @@ export default defineConfig({
         // the @codingame packages ship large ESM chunks and rely on top-level
         // await; keep esbuild's dep-optimizer from choking on them.
         optimizeDeps: {
-            esbuildOptions: { target: "esnext" },
+            esbuildOptions: { target: "esnext", plugins: [
+                importMetaUrlPlugin
+            ] },
         },
         worker: { format: "es" },
         build: {
@@ -47,6 +66,6 @@ export default defineConfig({
                 input: { index: resolve(__dirname, "src/renderer/index.html") },
             },
         },
-        plugins: [react()],
+        plugins: [importMetaUrlPlugin, react()],
     },
 });

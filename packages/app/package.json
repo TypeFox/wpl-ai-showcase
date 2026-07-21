@@ -8,7 +8,7 @@
     "type": "module",
     "main": "./out/main/index.js",
     "scripts": {
-        "sync:ls-worker": "npm run build -w ls-worker && mkdir -p src/renderer/src/editor/generated && cp ../ls-worker/out/main.js src/renderer/src/editor/generated/ls-worker.js && cp ../ls-worker/out/main.js.map src/renderer/src/editor/generated/ls-worker.js.map",
+        "sync:ls-worker": "npm run build -w ls-worker && mkdir -p src/renderer/src/editor/generated && cp ../ls-worker/out/main.js src/renderer/src/editor/generated/ls-worker.js && cp ../ls-worker/out/main.js.map src/renderer/src/editor/generated/main.js.map",
         "predev": "npm run sync:ls-worker",
         "dev": "electron-vite dev",
         "dev:web": "vite --config vite.web.config.ts",
@@ -21,6 +21,7 @@
         "clean": "rm -rf out && rm -rf out-web"
     },
     "dependencies": {
+        "@codingame/esbuild-import-meta-url-plugin": "^1.0.3",
         "@codingame/monaco-vscode-api": "~25.1.2",
         "@codingame/monaco-vscode-editor-api": "~25.1.2",
         "@codingame/monaco-vscode-extension-api": "~25.1.2",

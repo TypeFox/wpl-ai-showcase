@@ -53,7 +53,7 @@ change. Every state snapshot carries the pinned `seed` and the effective
 
 ## Instructions
 
-Ensure your ANTHROPIC_API_KEY is available in the environment in whatever means works, preferably via a **.env** file in the server root. This ensures the server is readily configurable for others to use with their own keys. We recommend using `dotenvx` to support automatic loading of **.env** files into your environment while also encrypting them at rest to protect your keys.
+Ensure your ANTHROPIC_API_KEY is available in the environment in whatever means works, preferably via a **.env** file in the server root. This ensures the server is readily configurable for others to use with their own keys. We recommend using `dotenvx` to support encrypting .env files at rest.
 
 Start the server standalone.
 You can specify `HARNESS_PORT` in your environment to get a specific port, but it's optional.
