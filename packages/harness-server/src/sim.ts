@@ -821,8 +821,19 @@ export class GridSim {
      * the robot sits idle there instead of loitering in the traffic bands. A
      * no-op once already home. Home cells are distinct per robot, so parked
      * robots never contend for the same resting cell.
+     *
+     * Parking means the robot has decided it has no work this tick, so it first
+     * releases any dangling job claim (an inbound put-away item or an order it
+     * had reserved but never carried). Without this, a robot that claims an
+     * inbound item and then falls through to park — e.g. storage filled before it
+     * arrived, flipping `hasIncomingDelivery()` false — would leak the claim
+     * forever, pinning the inbound queue at its cap and starving the put-away flow
+     * (and, downstream, fulfillment) until the whole fleet parks. A robot actively
+     * carrying an item never parks (the carry rules fire first), so releasing here
+     * only ever frees genuinely-abandoned claims.
      */
     private actPark(robot: Robot): void {
+        this.releaseClaims(robot);
         robot.activity = "idle";
         if (this.moveToward(robot, robot.home)) {
             robot.goal = undefined;
@@ -846,6 +857,16 @@ export class GridSim {
      * already reserved, so the robot idles and retries next tick.
      */
     private actCharge(robot: Robot): void {
+        // survival preempts any pending job: a robot diverting to charge gives up
+        // an order or inbound item it had merely reserved (never one it is already
+        // carrying — carry rules fire before this) so the resource returns to the
+        // pool instead of being pinned for the whole charge cycle. Without this a
+        // low-battery robot that had claimed an inbound item would leak the claim
+        // exactly as a parking robot would, re-starving the put-away flow.
+        if (robot.carrying === undefined) {
+            this.releaseClaims(robot);
+        }
+
         // keep any charger already reserved on the way in; otherwise reserve the
         // nearest free one now so it is held for the whole approach.
         let charger = this.occupiedByChargerOf(robot);
@@ -1555,12 +1576,37 @@ export class GridSim {
      *
      * @param robot the robot to release and reset
      */
-    /** Reset a robot to idle, clearing its job claims and navigation state. */
+    /** Reset a robot to idle, releasing its job claims and clearing navigation. */
     private goIdle(robot: Robot): void {
         robot.activity = "idle";
         robot.goal = undefined;
         robot.path = [];
+        // clear both the robot-side ids AND the record-side `claimedBy`, so an
+        // order or inbound item a robot still had reserved when it goes idle is
+        // returned to the pool rather than left pinned as a stale claim.
+        this.releaseClaims(robot);
+    }
+
+    /**
+     * Release any job the robot had reserved but not yet carried out: the order
+     * it claimed and the inbound item it claimed, clearing both the robot-side
+     * ids and the record-side `claimedBy` so the resources return to the pool for
+     * another robot. Charger reservations and a carried item are left untouched —
+     * this only frees *pending* work claims, not resources the robot is actively
+     * using. Idempotent: a no-op when the robot holds no claims.
+     *
+     * @param robot the robot to release claims for
+     */
+    private releaseClaims(robot: Robot): void {
+        const order = this.findOrder(robot.orderId);
+        if (order !== undefined) {
+            order.claimedBy = undefined;
+        }
         robot.orderId = undefined;
+        const item = this.findInbound(robot.inboundId);
+        if (item !== undefined) {
+            item.claimedBy = undefined;
+        }
         robot.inboundId = undefined;
     }
 

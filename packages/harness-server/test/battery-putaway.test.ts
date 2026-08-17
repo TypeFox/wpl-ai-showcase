@@ -132,6 +132,47 @@ describe("GridSim put-away flow", () => {
         expect(sim.snapshot().putAway).toBeGreaterThan(0);
     });
 
+    it("keeps making progress over a long run (no leaked-claim stall)", async () => {
+        // regression: a robot that claimed an inbound item then abandoned it
+        // (diverting to charge, parking, or going idle after another job) used to
+        // leak the claim — the record-side `claimedBy` stayed set forever. Those
+        // stale claims pinned the inbound queue at its cap, so `maybeSpawnInbound`
+        // stopped topping it up, the put-away flow starved, stock dried out, and
+        // the whole fleet eventually parked with throughput frozen. Assert the
+        // fleet is still delivering AND putting away in the SECOND half of a long
+        // run, not just early on.
+        const sim = await makeDefaultSim({ robotCount: 8, seed: 1 });
+        for (let t = 0; t < 600; t += 1) {
+            sim.step();
+        }
+        const mid = sim.snapshot();
+        for (let t = 0; t < 600; t += 1) {
+            sim.step();
+        }
+        const end = sim.snapshot();
+        // both flows advanced in the back half — the fleet did not stall out.
+        expect(end.delivered).toBeGreaterThan(mid.delivered);
+        expect(end.putAway).toBeGreaterThan(mid.putAway);
+        // and the inbound queue is not pegged full with nothing claimable, which
+        // is the fingerprint of the leak (claimed but never worked).
+        const unclaimed = end.inbound.filter((i) => !i.claimed).length;
+        expect(unclaimed).toBeGreaterThan(0);
+    });
+
+    it("never pins more inbound claims than robots can hold", async () => {
+        // a robot holds at most one inbound claim at a time, so the number of
+        // claimed inbound items can never exceed the robot count. Before the fix,
+        // stale claims accumulated well past that ceiling.
+        const sim = await makeDefaultSim({ robotCount: 8, seed: 1 });
+        for (let t = 0; t < 1200; t += 1) {
+            sim.step();
+            const claimed = sim
+                .snapshot()
+                .inbound.filter((i) => i.claimed).length;
+            expect(claimed).toBeLessThanOrEqual(8);
+        }
+    });
+
     it("enforces finite storage capacity (no container overflows)", () => {
         const sim = new GridSim({
             width: 24,

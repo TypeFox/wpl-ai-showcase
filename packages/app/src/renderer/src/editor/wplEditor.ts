@@ -77,7 +77,21 @@ function ensurePlatform(): Promise<void> {
 
         const vscodeApiConfig: MonacoVscodeApiConfig = {
             $type: "extended",
-            viewsConfig: { $type: "EditorService" },
+            // the EditorService views config MUST carry an htmlContainer: when
+            // the keybindings service override is active it attaches the VS Code
+            // keybinding dispatcher (arrows, delete, backspace, cut/copy, …) to
+            // this element. Without it those keys silently no-op — only mouse
+            // clicks and raw text input reach the editor. We use document.body
+            // (a stable, page-level host) rather than the per-mount editor
+            // container because the API layer is a page-global singleton
+            // initialized once, while the editor container remounts on tab
+            // switches. See the monaco-languageclient extended/EditorService
+            // example, which registers the same container it starts the editor
+            // in (ADR-0016).
+            viewsConfig: {
+                $type: "EditorService",
+                htmlContainer: document.body,
+            },
             logLevel: LogLevel.Warning,
             serviceOverrides: {
                 ...getKeybindingsServiceOverride(),
