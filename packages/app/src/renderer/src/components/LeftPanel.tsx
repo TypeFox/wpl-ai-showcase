@@ -36,6 +36,13 @@ export function LeftPanel({
     const trimmed = request.trim();
     const canSubmit = trimmed.length > 0 && !submitting;
 
+    // a pass is "in flight" while the request is running and the workflow has
+    // not reported back yet. Drives the transient spinner, which is state-driven
+    // so it disappears the moment the pass completes (never persisted in feed).
+    const busy = submitting && phase !== "reported";
+    const busyMessage =
+        phase !== null ? (PHASE_LABEL[phase] ?? phase) : "Working…";
+
     // fire one scripted six-step pass against the live editor draft (48a.4).
     // one pass at a time: the input is locked while a pass runs, and the
     // request is cleared only on success so a failed pass can be retried.
@@ -92,10 +99,17 @@ export function LeftPanel({
                         data-testid="workflow-phase"
                         data-phase={phase}
                     >
+                        {busy ? (
+                            <span className="spinner" aria-hidden="true" />
+                        ) : null}
                         {PHASE_LABEL[phase] ?? phase}
                     </p>
                 )}
-                <ChatHistory entries={logs} />
+                <ChatHistory
+                    entries={logs}
+                    busy={busy}
+                    busyMessage={busyMessage}
+                />
                 <form
                     className="ask-agent"
                     data-testid="ask-agent"

@@ -15,19 +15,28 @@ import { feedHistoryWithLogEvents } from "../shell/activityFeed";
  * pass is visible at a glance.
  *
  * @param logs the log events collected for the current pass, oldest first.
+ * @param busy whether a pass is still in flight; renders a transient spinner
+ *   row at the tail that is removed once the pass completes (never persisted in
+ *   the feed history).
+ * @param busyMessage the label shown next to the transient spinner row.
  */
 export function ChatHistory({
     entries,
+    busy = false,
+    busyMessage = "Working...",
 }: {
     readonly entries: readonly (LogEvent | WireWorkflowResult)[];
+    readonly busy?: boolean;
+    readonly busyMessage?: string;
 }): React.JSX.Element | null {
     const endRef = useRef<HTMLDivElement | null>(null);
-    // keep the newest line in view as the pass streams in.
+    // keep the newest line in view as the pass streams in — including the
+    // transient busy row, so the spinner stays visible while work runs.
     useEffect(() => {
         endRef.current?.scrollIntoView({ block: "end" });
-    }, [entries.length]);
+    }, [entries.length, busy]);
 
-    if (entries.length === 0) {
+    if (entries.length === 0 && !busy) {
         return null;
     }
 
@@ -55,6 +64,18 @@ export function ChatHistory({
                         ) : null}
                     </li>
                 ))}
+                {busy ? (
+                    <li
+                        className="workflow-log-row workflow-log-busy"
+                        data-testid="workflow-log-busy"
+                        aria-live="polite"
+                    >
+                        <span className="spinner" aria-hidden="true" />
+                        <span className="workflow-log-message">
+                            {busyMessage}
+                        </span>
+                    </li>
+                ) : null}
                 <div ref={endRef} />
             </ol>
         </div>

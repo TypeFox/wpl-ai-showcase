@@ -193,6 +193,29 @@ describe("LeftPanel ask-agent input", () => {
         expect(input.disabled).toBe(false);
     });
 
+    it("shows a transient busy spinner while a pass runs and removes it on completion", async () => {
+        renderPanel();
+        // no spinner before a pass starts.
+        expect(screen.queryByTestId("workflow-log-busy")).toBeNull();
+
+        fireEvent.change(screen.getByTestId("ask-agent-input"), {
+            target: { value: "improve delivery" },
+        });
+        fireEvent.click(screen.getByTestId("ask-agent-submit"));
+
+        // in flight: the transient busy row appears.
+        await waitFor(() =>
+            expect(screen.queryByTestId("workflow-log-busy")).not.toBeNull(),
+        );
+
+        deferredResolve?.({ reportText: "before/after" });
+
+        // completed: the busy row is gone (never persisted in the feed history).
+        await waitFor(() =>
+            expect(screen.queryByTestId("workflow-log-busy")).toBeNull(),
+        );
+    });
+
     it("submits on Cmd/Ctrl+Enter", async () => {
         renderPanel();
         const input = screen.getByTestId("ask-agent-input");
