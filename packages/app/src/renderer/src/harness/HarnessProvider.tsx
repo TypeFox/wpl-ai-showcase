@@ -178,7 +178,17 @@ export function HarnessProvider({
                 void clientRef.current?.reseed().then(setState);
             },
             setScenario: (config) => {
-                void clientRef.current?.setScenario(config).then(setState);
+                // apply the staged dials, then restart so changes to robots,
+                // chargers, etc. take effect immediately (the "Apply" button
+                // implies a restart — see PresenterControls).
+                const client = clientRef.current;
+                if (client === null) {
+                    return;
+                }
+                void client
+                    .setScenario(config)
+                    .then(() => client.restartRun())
+                    .then(applyState);
             },
             setSpeed: (config) => {
                 void clientRef.current?.setSpeed(config).then(setState);

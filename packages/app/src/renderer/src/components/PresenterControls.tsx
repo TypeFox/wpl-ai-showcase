@@ -53,14 +53,14 @@ interface PresenterControlsProps {
     readonly enabled: boolean;
     /** Re-roll the workload seed (presenter-only). */
     readonly onReseed: () => void;
-    /** Apply edited dials (takes effect on the next Run). */
+    /** Apply edited dials (pushes the config and restarts to take effect). */
     readonly onSetScenario: (config: ScenarioConfig) => void;
 }
 
 /**
  * The presenter scenario dials and the user-only reseed button. Local form state
- * holds the edited dials; `Apply` pushes them over the seam and the harness
- * applies them on the next restart. Reseed re-rolls the pinned seed immediately.
+ * holds the edited dials; `Apply` pushes them over the seam and restarts the
+ * run so the new dials take effect immediately. Reseed re-rolls the pinned seed.
  *
  * @param props the current seed/scenario plus the reseed/apply callbacks
  */
@@ -130,7 +130,7 @@ export function PresenterControls({
                 disabled={!enabled}
                 onClick={apply}
             >
-                Apply (restart to take effect)
+                Apply
             </button>
         </div>
     );
