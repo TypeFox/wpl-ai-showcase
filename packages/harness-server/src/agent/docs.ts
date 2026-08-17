@@ -94,7 +94,8 @@ independently, once per tick, and can commit one action per tick.
 
 ## Entities
 - Robots: carry at most one item; hold at most one claimed order; have a charge
-  level from 0.0 (empty) to 1.0 (full).
+  level from 0.0 (empty) to 1.0 (full); and have a stable numeric id (from 0)
+  that a policy can branch on to pin specific bots to specific work.
 - Orders: requests to fulfill, each for an item of some color. Pending until
   claimed; a claim reserves an order so no other robot works it.
 - Items: physical units a robot can pick up, carry, store, or deliver.

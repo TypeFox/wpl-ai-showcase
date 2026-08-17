@@ -15,6 +15,22 @@ rule "seek charger when low" when currentCharge() < 0.3 {
     charge()
 }
 
+// dedicated stockers: robots 0 and 1 prioritize put-away over fulfillment, so
+// the shelves stay stocked for the rest of the fleet to fetch from. These two
+// rules run the put-away flow (store what we carry, else fetch an inbound item)
+// ahead of the fulfillment rules below. When there is no put-away work these
+// yield and fall through, so stockers still help fulfill rather than idling.
+rule "stocker store carried item" when (robotId() == 0 or robotId() == 1) and isCarrying() {
+    match nearestFreeStorageSlot() {
+        none => { done }
+        value(s: Target) => { storeTo(s) }
+    }
+}
+
+rule "stocker put away inbound" when (robotId() == 0 or robotId() == 1) and hasIncomingDelivery() {
+    pickupIncomingDelivery()
+}
+
 // fulfillment, carrying an item: deliver it to the nearest outgoing pad.
 rule "deliver carried order" when isCarrying() and hasOrder() {
     match nearestOutgoingDeliveryPoint() {

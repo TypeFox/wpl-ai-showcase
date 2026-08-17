@@ -689,6 +689,10 @@ export class GridSim {
         args: readonly WplValue[],
     ): WplValue | undefined {
         switch (fn) {
+            // ---- identity ----
+            case "robotId":
+                return robot.id;
+
             // ---- movement + location queries ----
             case "goTo":
                 this.actGoTo(robot, targetArg(args[0]));

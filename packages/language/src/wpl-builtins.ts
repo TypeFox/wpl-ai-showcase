@@ -81,6 +81,15 @@ fn nearestFreeCharger(): Maybe<Target>
 fn freeChargerCount(): Number
 
 /**
+ * This robot's own stable numeric id, assigned at spawn and unchanging for the
+ * whole run. Use it to make identity-based decisions so specific bots always do
+ * specific work — e.g. \`if (robotId() == 0 || robotId() == 1) { ... stock ... }\`
+ * to pin bots 0 and 1 to put-away while the rest fulfill orders. Ids start at 0.
+ * @returns the acting robot's id
+ */
+fn robotId(): Number
+
+/**
  * The robot's current charge level, from 0.0 (empty) to 1.0 (full).
  * @returns the current charge fraction
  */

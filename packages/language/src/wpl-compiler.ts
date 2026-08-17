@@ -274,6 +274,13 @@ function compileMatch(match: Match, env: LetEnv): IrStmt {
 
 /** Lower an expression node. */
 function compileExpr(expr: Expr, env: LetEnv): IrExpr {
+    // a parenthesized guard `( ... )` parses to a bare `Expr` wrapper node whose
+    // sole `expr` child is the grouped expression (the grammar's paren rule has
+    // no inferred action). Parentheses are pure grouping — unwrap and lower the
+    // inner expression so precedence is preserved without an extra IR node.
+    if (expr.$type === "Expr") {
+        return compileExpr(expr.expr, env);
+    }
     if (isLiteralNum(expr)) {
         return { kind: "num", value: expr.num };
     }
