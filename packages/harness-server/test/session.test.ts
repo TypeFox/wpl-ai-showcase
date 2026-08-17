@@ -98,9 +98,12 @@ describe("HarnessSession.dispatch", () => {
         session.tickOnce();
 
         const state = session.restartRun();
-        // dials the presenter set stay in effect across the restart.
+        // dials the presenter set stay in effect across the restart. orders
+        // start empty (cold warehouse) and the orderCount dial is the concurrent
+        // cap, so assert the cap carried over rather than an initial count.
         expect(state.robots).toHaveLength(4);
-        expect(state.orders).toHaveLength(5);
+        expect(state.orders.length).toBeLessThanOrEqual(5);
+        expect(state.scenario.orderCount).toBe(5);
         expect(state.scenario.robotCount).toBe(4);
     });
 
@@ -114,10 +117,13 @@ describe("HarnessSession.dispatch", () => {
         session.tickOnce();
 
         const state = await session.resetRun();
-        // dials return to defaults and the run resumes immediately.
+        // dials return to defaults and the run resumes immediately. orders start
+        // empty (cold warehouse); the DEFAULT_ORDER_COUNT dial is the concurrent
+        // cap, so assert it returned to default rather than an initial count.
         expect(state.status).toBe("running");
         expect(state.robots).toHaveLength(ROBOT_COUNT);
-        expect(state.orders).toHaveLength(DEFAULT_ORDER_COUNT);
+        expect(state.orders.length).toBeLessThanOrEqual(DEFAULT_ORDER_COUNT);
+        expect(state.scenario.orderCount).toBe(DEFAULT_ORDER_COUNT);
         expect(state.scenario.robotCount).toBe(ROBOT_COUNT);
         // the pinned seed returns to its default, undoing the reseed.
         expect(state.seed).toBe(DEFAULT_SEED);
@@ -160,22 +166,39 @@ describe("HarnessSession.dispatch", () => {
 });
 
 describe("HarnessSession.applyPolicy (ADR-0024)", () => {
-    // a valid but inert policy: an always-true rule yields every tick, so the
-    // default action never fires and no robot moves. (The default rule itself
-    // may not yield — validation forbids it — so it holds a real action that is
-    // never reached.) Used to prove that applying a policy swaps the live strategy.
-    const INERT_POLICY = `rule "hold" when true { yield }\ndefault { pickupIncomingDelivery() }`;
+    // a valid but inert policy: an always-true rule yields every tick, falling
+    // through to a default that runs `done` — which commits no action, so every
+    // robot idles every tick (the ADR-0022/0023 idle-on-no-action floor). This
+    // holds regardless of world state, so it stays inert even once inbound
+    // deliveries appear. Used to prove that applying a policy swaps the live
+    // strategy.
+    const INERT_POLICY = `rule "hold" when true { yield }\ndefault { done }`;
+
+    // the warehouse starts cold (no seeded stock or orders), so the fulfillment
+    // fleet only departs its park cells once the put-away flow has built up
+    // stock. Sampling a single late tick is fragile — a robot can dart out for
+    // sparse put-away and return home by the sample point — so drive the run
+    // long enough to warm up and report whether ANY tick showed motion.
+    const runObservingMotion = (session: HarnessSession, ticks: number) => {
+        const start = session.getState().robots.map((r) => `${r.x},${r.y}`);
+        for (let t = 0; t < ticks; t += 1) {
+            session.tickOnce();
+            const now = session.getState().robots.map((r) => `${r.x},${r.y}`);
+            for (let i = 0; i < now.length; i += 1) {
+                if (now[i] !== start[i]) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
 
     it("installs the shipped default at init so robots have behavior", async () => {
         const session = new HarnessSession();
         await session.init();
-        const before = session.startRun().robots.map((r) => `${r.x},${r.y}`);
-        for (let t = 0; t < 20; t += 1) {
-            session.tickOnce();
-        }
-        const after = session.getState().robots.map((r) => `${r.x},${r.y}`);
-        // under the default policy at least one robot has moved from its start.
-        expect(after).not.toEqual(before);
+        session.startRun();
+        // under the default policy the fleet warms up and moves off its start.
+        expect(runObservingMotion(session, 120)).toBe(true);
     });
 
     it("applying a new policy visibly changes behavior (last-good swap)", async () => {
@@ -184,13 +207,9 @@ describe("HarnessSession.applyPolicy (ADR-0024)", () => {
         const result = await session.applyPolicy({ dsl: INERT_POLICY });
         expect(result.ok).toBe(true);
 
-        const before = session.startRun().robots.map((r) => `${r.x},${r.y}`);
-        for (let t = 0; t < 20; t += 1) {
-            session.tickOnce();
-        }
-        const after = session.getState().robots.map((r) => `${r.x},${r.y}`);
-        // the inert policy yields every tick, so no robot moves.
-        expect(after).toEqual(before);
+        session.startRun();
+        // the inert policy yields every tick, so no robot ever moves.
+        expect(runObservingMotion(session, 120)).toBe(false);
     });
 
     it("keeps the last-good strategy live when a policy fails to compile", async () => {
@@ -205,13 +224,10 @@ describe("HarnessSession.applyPolicy (ADR-0024)", () => {
             expect(result.diagnostics.length).toBeGreaterThan(0);
         }
 
-        // the sim keeps running the default (last-good) without crashing.
-        const before = session.startRun().robots.map((r) => `${r.x},${r.y}`);
-        for (let t = 0; t < 20; t += 1) {
-            session.tickOnce();
-        }
-        const after = session.getState().robots.map((r) => `${r.x},${r.y}`);
-        expect(after).not.toEqual(before);
+        // the sim keeps running the default (last-good) without crashing, so the
+        // fleet still warms up and moves.
+        session.startRun();
+        expect(runObservingMotion(session, 120)).toBe(true);
     });
 
     it("dispatches applyPolicy as a coarse verb", async () => {
@@ -287,8 +303,11 @@ describe("HarnessSession scenario dials", () => {
         const session = new HarnessSession();
         session.setScenario({ robotCount: 4, orderCount: 5, chargerCount: 2 });
         const state = session.startRun();
+        // orders start empty (cold warehouse); orderCount is the concurrent cap,
+        // so assert the dial took effect rather than an initial order count.
         expect(state.robots).toHaveLength(4);
-        expect(state.orders).toHaveLength(5);
+        expect(state.orders.length).toBeLessThanOrEqual(5);
+        expect(state.scenario.orderCount).toBe(5);
         expect(state.chargers).toHaveLength(2);
         expect(state.scenario.robotCount).toBe(4);
     });

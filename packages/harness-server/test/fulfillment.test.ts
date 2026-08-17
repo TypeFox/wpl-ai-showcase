@@ -47,20 +47,22 @@ describe("GridSim topology", () => {
         }
     });
 
-    it("seeds storage containers with items so orders can be fulfilled", () => {
+    it("starts with empty storage containers (stock accrues via put-away)", () => {
         const sim = new GridSim({ width: 24, height: 24, robotCount: 4 });
         const state = sim.snapshot();
         const totalItems = state.storage.reduce(
             (sum, c) => sum + c.items.length,
             0,
         );
-        expect(totalItems).toBeGreaterThan(0);
+        // the warehouse starts cold: no seeded stock.
+        expect(totalItems).toBe(0);
     });
 
-    it("seeds a queue of pending orders", () => {
+    it("starts with an empty order queue (orders arrive over ticks)", () => {
         const sim = new GridSim({ width: 24, height: 24, robotCount: 4 });
         const state = sim.snapshot();
-        expect(state.orders.length).toBeGreaterThan(0);
+        // no orders at start; maybeSpawnOrders fills the queue over ticks.
+        expect(state.orders.length).toBe(0);
     });
 });
 

@@ -485,12 +485,12 @@ export class GridSim {
         this.chargers = [];
         this.layoutChargers(chargerCount, width, height);
 
-        // seed initial stock and a queue of orders from the deterministic PRNG.
+        // the warehouse starts cold: no stock, no orders, no inbound. Stock
+        // accrues as the put-away flow delivers inbound items, orders arrive over
+        // ticks (see maybeSpawnOrders), and inbound items appear at the input slot
+        // (see maybeSpawnInbound) — all from the deterministic PRNG.
         this.seedStock();
         this.orders = [];
-        this.seedOrders(this.orderCount);
-        // the put-away flow's inbound stream starts empty; items arrive over
-        // ticks at the input slot (see maybeSpawnInbound).
         this.inbound = [];
 
         // start robots just above the dropoff zone in distinct free cells,
@@ -1692,27 +1692,10 @@ export class GridSim {
      * exceeding its finite capacity (put-away is bounded).
      */
     private seedStock(): void {
+        // containers start fully empty; stock accrues over ticks as the
+        // put-away flow delivers inbound items to storage.
         for (const container of this.containers) {
-            const wanted = 1 + Math.floor(this.rng() * 3);
-            const count = Math.min(wanted, container.capacity);
-            for (let i = 0; i < count; i += 1) {
-                container.items.push(this.randomColor());
-            }
-        }
-    }
-
-    /** Seed the initial pending-order queue with deterministic colors and TTL. */
-    private seedOrders(count: number): void {
-        for (let i = 0; i < count; i += 1) {
-            this.orders.push({
-                id: this.nextOrderId,
-                color: this.randomColor(),
-                claimedBy: undefined,
-                createdAtTick: this.tickCount,
-                ttlRemaining: this.orderTtlTicks,
-                value: DEFAULT_ORDER_VALUE,
-            });
-            this.nextOrderId += 1;
+            container.items = [];
         }
     }
 

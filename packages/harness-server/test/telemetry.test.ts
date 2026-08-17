@@ -15,18 +15,22 @@ describe("Order TTL and expiry", () => {
             robotCount: 0,
             orderTtlTicks: 20,
         });
-        const snap0 = sim.snapshot();
-        expect(snap0.orders.length).toBeGreaterThan(0);
-        // all orders should have a TTL remaining
-        for (const order of snap0.orders) {
+        // the warehouse starts cold; step until the spawner has queued orders.
+        let snap = sim.snapshot();
+        for (let t = 0; t < 100 && snap.orders.length === 0; t += 1) {
+            snap = sim.step();
+        }
+        expect(snap.orders.length).toBeGreaterThan(0);
+        // all pending orders should have a TTL remaining
+        for (const order of snap.orders) {
             expect(order.ttlRemaining).toBeGreaterThan(0);
         }
-        // with zero robots, no orders will be fulfilled — they should expire.
+        // with zero robots, no orders will be fulfilled — they should expire
+        // once their TTL elapses.
         for (let t = 0; t < 25; t += 1) {
             sim.step();
         }
-        const snapAfter = sim.snapshot();
-        expect(snapAfter.expired).toBeGreaterThan(0);
+        expect(sim.snapshot().expired).toBeGreaterThan(0);
     });
 
     it("tracks TTL countdown on each tick", () => {
@@ -36,10 +40,17 @@ describe("Order TTL and expiry", () => {
             robotCount: 0,
             orderTtlTicks: 50,
         });
-        const ttlBefore = sim.snapshot().orders[0]?.ttlRemaining ?? 0;
-        sim.step();
-        const ttlAfter = sim.snapshot().orders[0]?.ttlRemaining ?? 0;
-        expect(ttlAfter).toBe(ttlBefore - 1);
+        // step until an order exists, then track that specific order by id so a
+        // newly-spawned order can't shuffle it out from under index 0.
+        let orders = sim.snapshot().orders;
+        for (let t = 0; t < 100 && orders.length === 0; t += 1) {
+            orders = sim.step().orders;
+        }
+        const tracked = orders[0];
+        expect(tracked).toBeDefined();
+        const ttlBefore = tracked?.ttlRemaining ?? 0;
+        const after = sim.step().orders.find((o) => o.id === tracked?.id);
+        expect(after?.ttlRemaining).toBe(ttlBefore - 1);
     });
 
     it("expired orders are removed from the pending queue", () => {
@@ -49,12 +60,21 @@ describe("Order TTL and expiry", () => {
             robotCount: 0,
             orderTtlTicks: 5,
         });
-        const initialCount = sim.snapshot().orders.length;
-        for (let t = 0; t < 10; t += 1) {
+        // step until at least one order has spawned, then remember its id.
+        let orders = sim.snapshot().orders;
+        for (let t = 0; t < 100 && orders.length === 0; t += 1) {
+            orders = sim.step().orders;
+        }
+        const trackedId = orders[0]?.id;
+        expect(trackedId).toBeDefined();
+        // with zero robots it can only expire; after its TTL it must be gone.
+        for (let t = 0; t < 6; t += 1) {
             sim.step();
         }
-        // some orders should have expired and been removed.
-        expect(sim.snapshot().orders.length).toBeLessThan(initialCount);
+        const stillPending = sim
+            .snapshot()
+            .orders.some((o) => o.id === trackedId);
+        expect(stillPending).toBe(false);
     });
 
     // skipped: the default policy now pins robots 0 and 1 to stocking, so this

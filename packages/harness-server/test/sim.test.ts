@@ -118,9 +118,12 @@ describe("GridSim.step", () => {
 });
 
 describe("GridSim scenario dials", () => {
-    it("seeds the configured number of initial pending orders", () => {
+    it("starts with an empty pending-order queue regardless of the cap", () => {
+        // orderCount is the concurrent cap, not an initial seed count: the
+        // warehouse starts cold and orders arrive over ticks (see the cap test
+        // below for the dial's actual effect).
         const sim = new GridSim({ orderCount: 6 });
-        expect(sim.snapshot().orders).toHaveLength(6);
+        expect(sim.snapshot().orders).toHaveLength(0);
     });
 
     it("caps the concurrent pending-order queue at the order count", () => {
