@@ -472,3 +472,22 @@ body {
         animation: none;
     }
 }
+
+/* control surfaces locked while an AI pass runs: greyed out and click-blocked so
+   it is obvious the presenter cannot poke the sim / scenario mid-pass. The inner
+   controls are also `disabled`, so this is purely the visual affordance. */
+.presenter-controls[data-locked],
+.sim-controls[data-locked] {
+    opacity: 0.5;
+    pointer-events: none;
+    cursor: not-allowed;
+    transition: opacity 0.15s ease;
+}
+
+/* the Monaco editor is set read-only while locked; dim it to match and show the
+   not-allowed cursor over the greyed surface. */
+.editor-view[data-locked] {
+    opacity: 0.6;
+    cursor: not-allowed;
+    transition: opacity 0.15s ease;
+}

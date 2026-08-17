@@ -49,6 +49,7 @@ export function SimView({ simRun }: { simRun: SimRun }): React.JSX.Element {
     const {
         connection,
         running,
+        busy,
         window: tickWindow,
         state,
         start,
@@ -58,6 +59,10 @@ export function SimView({ simRun }: { simRun: SimRun }): React.JSX.Element {
         setScenario,
         setSpeed,
     } = simRun;
+
+    // sim controls are usable only when connected and not locked by a running
+    // AI pass (a pass restarts the sim, so mid-pass poking would race it).
+    const interactive = connection === "connected" && !busy;
 
     // keep the latest tick window in a ref so the animation loop reads it
     // without re-subscribing the rAF callback on every tick.
@@ -170,12 +175,16 @@ export function SimView({ simRun }: { simRun: SimRun }): React.JSX.Element {
                 className="sim-canvas"
                 data-testid="sim-canvas"
             />
-            <div className="sim-controls" data-testid="sim-controls">
+            <div
+                className="sim-controls"
+                data-testid="sim-controls"
+                data-locked={busy ? "" : undefined}
+            >
                 <button
                     type="button"
                     className="sim-run-button"
                     data-testid="sim-run-button"
-                    disabled={connection !== "connected"}
+                    disabled={!interactive}
                     onClick={running ? stop : start}
                 >
                     {running ? "Pause" : "Run"}
@@ -184,7 +193,7 @@ export function SimView({ simRun }: { simRun: SimRun }): React.JSX.Element {
                     type="button"
                     className="sim-run-button"
                     data-testid="sim-restart-button"
-                    disabled={connection !== "connected"}
+                    disabled={!interactive}
                     onClick={restart}
                 >
                     Restart
@@ -194,7 +203,7 @@ export function SimView({ simRun }: { simRun: SimRun }): React.JSX.Element {
                     <select
                         className="sim-speed-select"
                         data-testid="sim-speed-select"
-                        disabled={connection !== "connected"}
+                        disabled={!interactive}
                         value={selectedSpeedLabel(state?.tickIntervalMs)}
                         onChange={(e) => {
                             const preset = SPEED_PRESETS.find(
@@ -222,6 +231,7 @@ export function SimView({ simRun }: { simRun: SimRun }): React.JSX.Element {
                     seed={state.seed}
                     scenario={state.scenario}
                     enabled={connection === "connected"}
+                    locked={busy}
                     onReseed={reseed}
                     onSetScenario={setScenario}
                 />

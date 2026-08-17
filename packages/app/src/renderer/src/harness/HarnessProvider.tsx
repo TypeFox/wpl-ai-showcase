@@ -54,6 +54,12 @@ export interface HarnessContextValue {
     /** The latest pushed workflow phase, or null before any pass runs. */
     readonly phase: WorkflowPhaseName | null;
     /**
+     * Whether an improvement pass is currently in flight, derived from the
+     * pushed phase (any phase before the terminal `reported`). Shared so every
+     * pane locks its controls together while the scripted pass runs.
+     */
+    readonly busy: boolean;
+    /**
      * The observability lines pushed during improvement passes, oldest first.
      * Feeds the left-panel activity feed so a stalling pass is visible.
      */
@@ -157,6 +163,9 @@ export function HarnessProvider({
             setRunning(next.status === "running");
             setState(next);
         };
+        // a pass is in flight from the first pushed phase until the terminal
+        // `reported` phase — the shared lock signal for every pane.
+        const busy = phase !== null && phase !== "reported";
         return {
             status,
             url,
@@ -164,6 +173,7 @@ export function HarnessProvider({
             window,
             state,
             phase,
+            busy,
             logs,
             start: () => {
                 void clientRef.current?.startRun().then(applyState);

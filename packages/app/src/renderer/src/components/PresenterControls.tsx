@@ -51,6 +51,12 @@ interface PresenterControlsProps {
     readonly scenario: EffectiveScenario;
     /** Whether the control surface is reachable (connected to the harness). */
     readonly enabled: boolean;
+    /**
+     * Whether an AI improvement pass is in flight. When locked the controls are
+     * greyed out and disabled so the presenter cannot poke the scenario or
+     * reseed mid-pass (a pass restarts the sim + applies the edited policy).
+     */
+    readonly locked?: boolean;
     /** Re-roll the workload seed (presenter-only). */
     readonly onReseed: () => void;
     /** Apply edited dials (pushes the config and restarts to take effect). */
@@ -68,10 +74,14 @@ export function PresenterControls({
     seed,
     scenario,
     enabled,
+    locked = false,
     onReseed,
     onSetScenario,
 }: PresenterControlsProps): React.JSX.Element {
     const [edits, setEdits] = useState<ScenarioConfig>({});
+
+    // controls are usable only when connected and not locked by a running pass.
+    const interactive = enabled && !locked;
 
     // the shown value is an in-flight edit if present, else the effective dial.
     const dialValue = (key: keyof ScenarioConfig): number =>
@@ -91,7 +101,11 @@ export function PresenterControls({
     };
 
     return (
-        <div className="presenter-controls" data-testid="presenter-controls">
+        <div
+            className="presenter-controls"
+            data-testid="presenter-controls"
+            data-locked={locked ? "" : undefined}
+        >
             <div className="presenter-seed" data-testid="presenter-seed">
                 <span className="presenter-seed-label">Seed</span>
                 <span className="presenter-seed-value">{seed}</span>
@@ -99,7 +113,7 @@ export function PresenterControls({
                     type="button"
                     className="reseed-button"
                     data-testid="reseed-button"
-                    disabled={!enabled}
+                    disabled={!interactive}
                     onClick={onReseed}
                 >
                     Reseed
@@ -117,7 +131,7 @@ export function PresenterControls({
                             min={dial.min}
                             step={dial.step}
                             value={dialValue(dial.key)}
-                            disabled={!enabled}
+                            disabled={!interactive}
                             onChange={(e) => onChange(dial.key, e.target.value)}
                         />
                     </label>
@@ -127,7 +141,7 @@ export function PresenterControls({
                 type="button"
                 className="apply-scenario-button"
                 data-testid="apply-scenario-button"
-                disabled={!enabled}
+                disabled={!interactive}
                 onClick={apply}
             >
                 Apply

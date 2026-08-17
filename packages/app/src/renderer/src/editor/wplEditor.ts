@@ -46,6 +46,11 @@ export interface WplEditorHandle {
      * or re-fires the change callback on an unchanged value.
      */
     setText: (text: string) => void;
+    /**
+     * Toggle the editor's read-only state, e.g. to lock the policy source while
+     * an AI improvement pass is in flight (it applies its own edited source).
+     */
+    setReadOnly: (readOnly: boolean) => void;
     dispose: () => Promise<void>;
 }
 
@@ -205,6 +210,9 @@ export async function startWplEditor(
             if (text !== getText()) {
                 editorApp.updateCode({ modified: text });
             }
+        },
+        setReadOnly: (readOnly) => {
+            editorApp.getEditor()?.updateOptions({ readOnly });
         },
         dispose: async () => {
             await editorApp.dispose();

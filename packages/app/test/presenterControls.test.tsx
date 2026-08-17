@@ -82,6 +82,37 @@ describe("PresenterControls", () => {
         });
     });
 
+    it("disables and greys out all controls when locked by a running pass", () => {
+        render(
+            <PresenterControls
+                seed={1}
+                scenario={scenario}
+                enabled
+                locked
+                onReseed={vi.fn()}
+                onSetScenario={vi.fn()}
+            />,
+        );
+        // even though connected (enabled), the running pass locks every control.
+        expect(
+            screen.getByTestId("reseed-button").hasAttribute("disabled"),
+        ).toBe(true);
+        expect(
+            screen
+                .getByTestId("apply-scenario-button")
+                .hasAttribute("disabled"),
+        ).toBe(true);
+        expect(
+            screen.getByTestId("dial-robotCount").hasAttribute("disabled"),
+        ).toBe(true);
+        // the container carries the visual-lock marker the CSS greys out.
+        expect(
+            screen
+                .getByTestId("presenter-controls")
+                .hasAttribute("data-locked"),
+        ).toBe(true);
+    });
+
     it("disables all controls when not connected", () => {
         render(
             <PresenterControls

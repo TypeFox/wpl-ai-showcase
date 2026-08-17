@@ -27,7 +27,7 @@ export function LeftPanel({
 }: {
     style?: React.CSSProperties;
 }): React.JSX.Element {
-    const { phase, logs, requestImprovement } = useHarness();
+    const { phase, busy: harnessBusy, logs, requestImprovement } = useHarness();
     const { policySource, setPolicySource } = usePolicySource();
     const [request, setRequest] = useState("");
     const [submitting, setSubmitting] = useState(false);
@@ -36,10 +36,11 @@ export function LeftPanel({
     const trimmed = request.trim();
     const canSubmit = trimmed.length > 0 && !submitting;
 
-    // a pass is "in flight" while the request is running and the workflow has
-    // not reported back yet. Drives the transient spinner, which is state-driven
-    // so it disappears the moment the pass completes (never persisted in feed).
-    const busy = submitting && phase !== "reported";
+    // a pass is "in flight" while the local request is running (covers the gap
+    // before the first phase event arrives) OR the harness reports a non-terminal
+    // phase. Drives the transient spinner + the UI lock; state-driven so it
+    // clears the moment the pass completes (never persisted in the feed).
+    const busy = (submitting && phase !== "reported") || harnessBusy;
     const busyMessage =
         phase !== null ? (PHASE_LABEL[phase] ?? phase) : "Working…";
 

@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { useHarness } from "../harness/HarnessProvider";
 import { usePolicySource } from "../shell/policySource";
 import { startWplEditor, type WplEditorHandle } from "../editor/wplEditor";
 
@@ -22,6 +23,11 @@ import { startWplEditor, type WplEditorHandle } from "../editor/wplEditor";
 export function EditorView(): React.JSX.Element {
     const containerRef = useRef<HTMLDivElement>(null);
     const { policySource, setPolicySource } = usePolicySource();
+    // lock the editor read-only while an AI pass runs: it applies its own edited
+    // source, so user edits mid-pass would fight the write-back (ADR-0015).
+    const { busy } = useHarness();
+    const busyRef = useRef(busy);
+    busyRef.current = busy;
 
     // capture the seed + setter in refs so the boot effect stays mount-once:
     // it must NOT re-run on every keystroke (which would re-boot the editor),
@@ -54,6 +60,8 @@ export function EditorView(): React.JSX.Element {
             // adopt any draft change that landed while the editor was booting
             // (e.g. an AI apply resolved before mount finished).
             started.setText(seedRef.current);
+            // apply the current lock state (a pass may already be in flight).
+            started.setReadOnly(busyRef.current);
         });
         return () => {
             disposed = true;
@@ -71,10 +79,17 @@ export function EditorView(): React.JSX.Element {
         handleRef.current?.setText(policySource);
     }, [policySource]);
 
+    // toggle the editor read-only as the pass starts/ends. A no-op before the
+    // editor finishes booting (the boot .then applies the current state).
+    useEffect(() => {
+        handleRef.current?.setReadOnly(busy);
+    }, [busy]);
+
     return (
         <div
             className="editor-view"
             data-testid="editor-view"
+            data-locked={busy ? "" : undefined}
             ref={containerRef}
         />
     );

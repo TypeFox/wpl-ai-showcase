@@ -16,6 +16,7 @@ vi.mock("../src/renderer/src/editor/wplEditor", () => ({
         Promise.resolve({
             getText: () => "",
             setText: () => {},
+            setReadOnly: () => {},
             dispose: () => Promise.resolve(),
         }),
 }));

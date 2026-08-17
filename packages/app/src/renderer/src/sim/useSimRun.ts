@@ -12,6 +12,11 @@ export type { TickWindow };
 export interface SimRun {
     readonly connection: ConnectionStatus;
     readonly running: boolean;
+    /**
+     * Whether an AI improvement pass is in flight. The sim controls lock while
+     * a pass runs since it restarts the sim + applies the edited policy.
+     */
+    readonly busy: boolean;
     /** The latest tick window, or undefined before the first snapshot arrives. */
     readonly window: TickWindow | undefined;
     /** The latest full state snapshot (carries seed + scenario), if any. */
@@ -48,6 +53,7 @@ export function useSimRun(): SimRun {
     return {
         connection: harness.status,
         running: harness.running,
+        busy: harness.busy,
         window: harness.window,
         state: harness.state,
         start: harness.start,
