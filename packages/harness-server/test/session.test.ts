@@ -1,10 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+    DEFAULT_SEED,
     DEFAULT_TICK_INTERVAL_MS,
     HarnessSession,
     MIN_TICK_INTERVAL_MS,
 } from "../src/session.js";
-import { DEFAULT_GRID_SIZE } from "../src/sim.js";
+import {
+    DEFAULT_GRID_SIZE,
+    DEFAULT_ORDER_COUNT,
+    ROBOT_COUNT,
+} from "../src/sim.js";
 import {
     RPC_METHOD_NOT_FOUND,
     type HarnessState,
@@ -97,6 +102,39 @@ describe("HarnessSession.dispatch", () => {
         expect(state.robots).toHaveLength(4);
         expect(state.orders).toHaveLength(5);
         expect(state.scenario.robotCount).toBe(4);
+    });
+
+    it("reset returns scenario dials, seed, and strategy to defaults", async () => {
+        const session = new HarnessSession();
+        await session.init();
+        session.setScenario({ robotCount: 4, orderCount: 5 });
+        session.reseed();
+        const seededState = session.getState();
+        session.startRun();
+        session.tickOnce();
+
+        const state = await session.resetRun();
+        // dials return to defaults and the run resumes immediately.
+        expect(state.status).toBe("running");
+        expect(state.robots).toHaveLength(ROBOT_COUNT);
+        expect(state.orders).toHaveLength(DEFAULT_ORDER_COUNT);
+        expect(state.scenario.robotCount).toBe(ROBOT_COUNT);
+        // the pinned seed returns to its default, undoing the reseed.
+        expect(state.seed).toBe(DEFAULT_SEED);
+        expect(state.seed).not.toBe(seededState.seed);
+    });
+
+    it("dispatches resetRun as a coarse verb", async () => {
+        const session = new HarnessSession();
+        await session.init();
+        session.setScenario({ robotCount: 4 });
+        const response = await session.dispatch({
+            id: "1",
+            method: "resetRun",
+        });
+        const state = response.result as HarnessState;
+        expect(state.status).toBe("running");
+        expect(state.scenario.robotCount).toBe(ROBOT_COUNT);
     });
 
     it("acknowledges subscribe with the current state", async () => {

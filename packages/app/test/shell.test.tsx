@@ -30,6 +30,7 @@ vi.mock("wpl-harness-client", () => ({
         startRun: () => Promise.resolve({ status: "running", tick: 0 }),
         stopRun: () => Promise.resolve({ status: "stopped", tick: 0 }),
         restartRun: () => Promise.resolve({ status: "running", tick: 0 }),
+        resetRun: () => Promise.resolve({ status: "running", tick: 0 }),
         getState: () => Promise.resolve({ status: "idle", tick: 0 }),
         setScenario: () => Promise.resolve({ status: "idle", tick: 0 }),
         setSpeed: () => Promise.resolve({ status: "idle", tick: 0 }),

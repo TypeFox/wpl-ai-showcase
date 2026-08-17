@@ -72,6 +72,13 @@ export interface HarnessContextValue {
      */
     restart(): void;
     /**
+     * Reset the run to its shipped defaults (scenario dials, seed, and strategy)
+     * and immediately resume running. Unlike {@link restart}, which retains the
+     * presenter's edits, this discards them. Resets only the harness-side values;
+     * the editor draft is reset by the caller (see `useSimRun`).
+     */
+    reset(): void;
+    /**
      * Re-roll the pinned workload seed (ADR-0011). Presenter-only — the AI tool
      * surface never reaches this seam.
      */
@@ -183,6 +190,9 @@ export function HarnessProvider({
             },
             restart: () => {
                 void clientRef.current?.restartRun().then(applyState);
+            },
+            reset: () => {
+                void clientRef.current?.resetRun().then(applyState);
             },
             reseed: () => {
                 void clientRef.current?.reseed().then(setState);

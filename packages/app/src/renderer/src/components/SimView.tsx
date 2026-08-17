@@ -55,6 +55,7 @@ export function SimView({ simRun }: { simRun: SimRun }): React.JSX.Element {
         start,
         stop,
         restart,
+        reset,
         reseed,
         setScenario,
         setSpeed,
@@ -197,6 +198,15 @@ export function SimView({ simRun }: { simRun: SimRun }): React.JSX.Element {
                     onClick={restart}
                 >
                     Restart
+                </button>
+                <button
+                    type="button"
+                    className="sim-run-button"
+                    data-testid="sim-reset-button"
+                    disabled={!interactive}
+                    onClick={reset}
+                >
+                    Reset
                 </button>
                 <label className="sim-speed" data-testid="sim-speed">
                     <span className="sim-speed-label">Speed</span>

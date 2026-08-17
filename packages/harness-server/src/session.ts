@@ -30,6 +30,13 @@ export const DEFAULT_TICK_INTERVAL_MS = 250;
 export const MIN_TICK_INTERVAL_MS = 10;
 
 /**
+ * The default pinned seed a session starts on and returns to on {@link
+ * HarnessSession.resetRun}. Stated explicitly (rather than leaking the sim's own
+ * default) so the pinned-seed contract (ADR-0011) is visible at the call site.
+ */
+export const DEFAULT_SEED = 1;
+
+/**
  * The Claude model driving the plan step of the six-step workflow (ADR-0012 specifies opus, but we're deviating).
  * Set HERE at the call site — the workflow itself bakes in no
  * default (WorkflowConfig.model is required), per the 8a handoff (item 5).
@@ -87,7 +94,7 @@ export class HarnessSession {
      * it. Starting a value that differs from the sim's default surfaces the
      * pinned-seed contract explicitly rather than leaking the sim's own default.
      */
-    private seed = 1;
+    private seed = DEFAULT_SEED;
     /** The presenter-tunable scenario dials, applied on the next start from idle. */
     private scenario: ScenarioConfig = {};
     /**
@@ -323,6 +330,25 @@ export class HarnessSession {
     }
 
     /**
+     * Reset the session to its shipped defaults and immediately begin a fresh
+     * run. Unlike {@link restartRun} — which is a controlled replay that RETAINS
+     * the presenter's scenario dials, seed, and edited policy — this discards
+     * those values: the scenario dials return to defaults, the seed returns to
+     * {@link DEFAULT_SEED}, and the strategy is recompiled from the shipped
+     * default policy. The renderer resets the editor draft alongside this so the
+     * on-screen program matches the reset strategy. Async because recompiling the
+     * shipped default runs the Langium pipeline.
+     *
+     * @returns the state snapshot after resetting (running, fresh run id)
+     */
+    async resetRun(): Promise<HarnessState> {
+        this.scenario = {};
+        this.seed = DEFAULT_SEED;
+        this.strategy = await compileDefaultPolicy();
+        return this.restartRun();
+    }
+
+    /**
      * Return the session to idle, discarding the current sim frame so the next
      * {@link startRun} mints a fresh sim on the pinned seed. This is the
      * presenter's "restart for a controlled before/after" path — distinct from
@@ -474,6 +500,8 @@ export class HarnessSession {
                 return { id: request.id, result: this.stopRun() };
             case "restartRun":
                 return { id: request.id, result: this.restartRun() };
+            case "resetRun":
+                return { id: request.id, result: await this.resetRun() };
             case "setScenario":
                 return {
                     id: request.id,

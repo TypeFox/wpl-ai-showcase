@@ -5,6 +5,8 @@ import type {
     SpeedConfig,
 } from "wpl-harness-server/protocol";
 import { type TickWindow, useHarness } from "../harness/HarnessProvider";
+import { DEFAULT_POLICY } from "../shell/defaultPolicy";
+import { usePolicySource } from "../shell/policySource";
 
 export type { TickWindow };
 
@@ -29,6 +31,12 @@ export interface SimRun {
      */
     restart(): void;
     /**
+     * Reset the run to its shipped defaults — scenario dials, seed, harness
+     * strategy, AND the editor policy draft — then resume running. This is the
+     * full "start over" that {@link restart} deliberately is not.
+     */
+    reset(): void;
+    /**
      * Re-roll the pinned workload seed (ADR-0011). Presenter-only — the AI tool
      * surface never reaches this seam.
      */
@@ -50,6 +58,7 @@ export interface SimRun {
  */
 export function useSimRun(): SimRun {
     const harness = useHarness();
+    const { setPolicySource } = usePolicySource();
     return {
         connection: harness.status,
         running: harness.running,
@@ -59,6 +68,12 @@ export function useSimRun(): SimRun {
         start: harness.start,
         stop: harness.stop,
         restart: harness.restart,
+        reset: () => {
+            // reset the on-screen program alongside the harness so the editor
+            // draft matches the strategy the harness resets to.
+            setPolicySource(DEFAULT_POLICY);
+            harness.reset();
+        },
         reseed: harness.reseed,
         setScenario: harness.setScenario,
         setSpeed: harness.setSpeed,

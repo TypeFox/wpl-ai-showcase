@@ -175,6 +175,19 @@ describe("createHarnessClient", () => {
         expect(request.params).toBeUndefined();
     });
 
+    it("sends resetRun with no params (presenter-only control)", () => {
+        const socket = new FakeSocket();
+        const client = createHarnessClient("ws://test", {
+            socketFactory: () => socket,
+        });
+        socket.fireOpen();
+
+        void client.resetRun();
+        const request = socket.lastRequest();
+        expect(request.method).toBe("resetRun");
+        expect(request.params).toBeUndefined();
+    });
+
     it("rejects when the response carries an error", async () => {
         const socket = new FakeSocket();
         const client = createHarnessClient("ws://test", {

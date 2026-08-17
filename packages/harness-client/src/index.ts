@@ -57,6 +57,13 @@ export interface HarnessClient {
      * tool surface never reaches this seam (ADR-0017).
      */
     restartRun(): Promise<HarnessState>;
+    /**
+     * Reset the session to its shipped defaults (scenario dials, seed, and
+     * strategy) and immediately begin a fresh run. Unlike {@link restartRun},
+     * which retains the presenter's edits, this discards them. A presenter
+     * control — the AI tool surface never reaches this seam (ADR-0017).
+     */
+    resetRun(): Promise<HarnessState>;
     getState(): Promise<HarnessState>;
     /**
      * Update the presenter scenario dials (takes effect on the next start). A
@@ -205,6 +212,7 @@ export function createHarnessClient(
         startRun: () => call("startRun"),
         stopRun: () => call("stopRun"),
         restartRun: () => call("restartRun"),
+        resetRun: () => call("resetRun"),
         getState: () => call("getState"),
         setScenario: (config) => call("setScenario", config),
         setSpeed: (config) => call("setSpeed", config),

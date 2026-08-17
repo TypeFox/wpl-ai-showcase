@@ -17,6 +17,7 @@ export type RpcMethod =
     | "startRun"
     | "stopRun"
     | "restartRun"
+    | "resetRun"
     | "getState"
     | "subscribe"
     | "setScenario"
@@ -451,6 +452,7 @@ const RPC_METHODS: ReadonlySet<string> = new Set<RpcMethod>([
     "startRun",
     "stopRun",
     "restartRun",
+    "resetRun",
     "getState",
     "subscribe",
     "setScenario",
