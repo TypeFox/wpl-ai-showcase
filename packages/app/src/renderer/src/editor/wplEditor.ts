@@ -201,7 +201,6 @@ export async function startWplEditor(
     };
 
     const editorApp = new EditorApp(editorAppConfig);
-    await editorApp.start(container);
 
     // forward the modified-model text upward on every edit; `modified` is the
     // single editable model in this mount (there is no diff/original side).
@@ -212,6 +211,8 @@ export async function startWplEditor(
             }
         });
     }
+
+    await editorApp.start(container);
 
     const getText = (): string =>
         editorApp.getEditor()?.getModel()?.getValue() ?? initialText;
