@@ -2,9 +2,10 @@
  * The shipped default WPL policy (ADR-0024).
  *
  * This re-expresses the priority ladder that used to be hardcoded in the sim —
- * survival, then fulfillment, then put-away — as a WPL policy, so it loads at
- * startup with the sim already running and doubles as a golden regression: the
- * emergent behavior under this policy must match the old built-in behavior.
+ * survival, then fulfillment, then put-away, then park — as a WPL policy, so it
+ * loads at startup with the sim already running. The work ladder mirrors the old
+ * built-in behavior; the floor is `park()`, which sends a robot with nothing to
+ * do back to its own start cell so idle robots clear the traffic bands.
  *
  * Rule order IS the priority (ADR-0020/0022: first true guard owns the tick).
  * Each rule commits at most one action per path; multi-step jobs (claim -> fetch
@@ -64,8 +65,17 @@ rule "store carried item" when isCarrying() {
 }
 
 // put-away kickoff: fetch an inbound item from the input slot (bundled: paths in
-// and picks up on arrival). No guard fires it directly — it is the floor's work.
-default {
+// and picks up on arrival). Guarded on there actually being an inbound item and
+// room to store it, so a robot only commits to put-away when it can make
+// progress; otherwise it falls through to the park floor below.
+rule "put away inbound" when hasIncomingDelivery() {
     pickupIncomingDelivery()
+}
+
+// nothing to do: get out of the way. park() paths each robot back to its own
+// distinct starting cell and idles there, clearing the input/storage/dropoff
+// traffic bands instead of loitering. This is the mandatory idle floor.
+default {
+    park()
 }
 `;

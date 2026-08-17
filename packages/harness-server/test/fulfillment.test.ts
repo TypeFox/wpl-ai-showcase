@@ -1,6 +1,19 @@
 import { describe, expect, it } from "vitest";
+import { PolicyCompiler } from "../src/apply.js";
 import { GridSim } from "../src/sim.js";
 import { makeDefaultSim } from "./helpers/default-sim.js";
+
+/** Compile a WPL policy string to a strategy, throwing on any diagnostic. */
+async function compileStrategy(src: string) {
+    const result = await new PolicyCompiler().apply(src);
+    if (!result.ok) {
+        const detail = result.diagnostics
+            .map((d) => `${d.line}:${d.character} ${d.message}`)
+            .join("; ");
+        throw new Error(`policy failed to compile: ${detail}`);
+    }
+    return result.strategy;
+}
 
 // these tests cover the Sim 2a slice: fixed I/O topology, storage containers,
 // snapshot A* pathing, impassable robots, and the built-in fulfillment flow
@@ -137,5 +150,54 @@ describe("GridSim fulfillment flow", () => {
                 expect(robot.y).toBeLessThan(20);
             }
         }
+    });
+});
+
+describe("GridSim park() floor", () => {
+    it("returns displaced robots to their own start cells", async () => {
+        // a robot's home is the distinct cell it began the run at, so the
+        // tick-0 snapshot records every home before anything moves.
+        const sim = await makeDefaultSim({
+            width: 20,
+            height: 20,
+            robotCount: 6,
+        });
+        const homes = new Map(
+            sim.snapshot().robots.map((r) => [r.id, { x: r.x, y: r.y }]),
+        );
+
+        // run the full default work ladder so the robots scatter off home.
+        for (let t = 0; t < 80; t += 1) {
+            sim.step();
+        }
+        const displaced = sim.snapshot().robots.some((r) => {
+            const home = homes.get(r.id);
+            return home !== undefined && (r.x !== home.x || r.y !== home.y);
+        });
+        expect(displaced).toBe(true);
+
+        // now swap to a park-only floor and let them all head home.
+        sim.setStrategy(await compileStrategy("default { park() }"));
+        for (let t = 0; t < 120; t += 1) {
+            sim.step();
+        }
+
+        // every robot has parked exactly on its own home cell and gone idle.
+        for (const robot of sim.snapshot().robots) {
+            const home = homes.get(robot.id);
+            expect({ x: robot.x, y: robot.y }).toEqual(home);
+            expect(robot.activity).toBe("idle");
+        }
+    });
+
+    it("a park-only policy never moves an already-home robot", async () => {
+        const sim = new GridSim({ width: 16, height: 16, robotCount: 4 });
+        const before = sim.snapshot().robots.map((r) => ({ x: r.x, y: r.y }));
+        sim.setStrategy(await compileStrategy("default { park() }"));
+        for (let t = 0; t < 20; t += 1) {
+            sim.step();
+        }
+        const after = sim.snapshot().robots.map((r) => ({ x: r.x, y: r.y }));
+        expect(after).toEqual(before);
     });
 });

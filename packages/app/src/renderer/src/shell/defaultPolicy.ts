@@ -54,8 +54,17 @@ rule "store carried item" when isCarrying() {
 }
 
 // put-away kickoff: fetch an inbound item from the input slot (bundled: paths in
-// and picks up on arrival). No guard fires it directly — it is the floor's work.
-default {
+// and picks up on arrival). Guarded on there actually being an inbound item and
+// room to store it, so a robot only commits to put-away when it can make
+// progress; otherwise it falls through to the park floor below.
+rule "put away inbound" when hasIncomingDelivery() {
     pickupIncomingDelivery()
+}
+
+// nothing to do: get out of the way. park() paths each robot back to its own
+// distinct starting cell and idles there, clearing the input/storage/dropoff
+// traffic bands instead of loitering. This is the mandatory idle floor.
+default {
+    park()
 }
 `;

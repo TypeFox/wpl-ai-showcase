@@ -186,6 +186,15 @@ fn pickupItemForOrder(): Void
 fn pickupIncomingDelivery(): Void
 
 /**
+ * Whether there is an incoming delivery we could actually put away right now:
+ * an unclaimed item waiting at the input slot and storage room to hold it. Use
+ * this to gate \`pickupIncomingDelivery()\` so a robot only commits to put-away
+ * work when it can make progress, and otherwise falls through to \`park()\`.
+ * @returns true if there is an inbound item to fetch and room to store it
+ */
+fn hasIncomingDelivery(): Bool
+
+/**
  * The nearest free storage point we can drop an item off at.
  * @returns the nearest open storage slot, or none if storage is full
  */
@@ -209,4 +218,12 @@ fn nearestOutgoingDeliveryPoint(): Maybe<Target>
  * @param t the delivery pad to deliver to
  */
 fn deliverTo(t: Target): Void
+
+/**
+ * Parks the robot out of the way: paths back to its own starting cell — the
+ * distinct spawn cell it began the run at — and idles there once it arrives.
+ * Use this as the fallback action when there is genuinely nothing else to do,
+ * so idle robots clear the input/storage/dropoff traffic instead of loitering.
+ */
+fn park(): Void
 `;

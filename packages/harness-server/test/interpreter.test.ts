@@ -218,4 +218,43 @@ describe("interpreter", () => {
         // 0.5 * 2 = 1.0 >= 1.0 -> guard true -> charge.
         expect(ctx.calls).toEqual(["currentCharge", "charge"]);
     });
+
+    test("park runs as the floor when the put-away guard is false", async () => {
+        // mirrors the shipped default policy's tail: put-away is guarded, park
+        // is the idle floor.
+        const ir = await compile(`
+            rule "put away inbound" when hasIncomingDelivery() {
+                pickupIncomingDelivery()
+            }
+            default { park() }
+        `);
+        const ctx = new FakeContext({
+            hasIncomingDelivery: () => false,
+            park: () => undefined,
+        });
+        runPolicy(ir, ctx);
+        // nothing to put away -> fall through to the park floor.
+        expect(ctx.calls).toEqual(["hasIncomingDelivery", "park"]);
+    });
+
+    test("put-away rule owns the tick when its guard is true; park never runs", async () => {
+        const ir = await compile(`
+            rule "put away inbound" when hasIncomingDelivery() {
+                pickupIncomingDelivery()
+            }
+            default { park() }
+        `);
+        const ctx = new FakeContext({
+            hasIncomingDelivery: () => true,
+            pickupIncomingDelivery: () => undefined,
+            park: () => {
+                throw new Error("park floor should not run");
+            },
+        });
+        runPolicy(ir, ctx);
+        expect(ctx.calls).toEqual([
+            "hasIncomingDelivery",
+            "pickupIncomingDelivery",
+        ]);
+    });
 });

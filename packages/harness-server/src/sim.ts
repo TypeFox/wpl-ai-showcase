@@ -345,6 +345,8 @@ interface Robot {
     id: number;
     x: number;
     y: number;
+    /** The distinct spawn cell this robot began the run at; its `park()` home. */
+    readonly home: Cell;
     activity: RobotActivity;
     carrying: ItemColor | undefined;
     /** Battery charge in [0, MAX_BATTERY]; drains per tick, 0 means dead. */
@@ -502,6 +504,7 @@ export class GridSim {
                 id: i,
                 x: start.x,
                 y: start.y,
+                home: { x: start.x, y: start.y },
                 activity: "idle",
                 carrying: undefined,
                 battery: MAX_BATTERY,
@@ -756,10 +759,20 @@ export class GridSim {
             case "pickupIncomingDelivery":
                 this.actPickupIncomingDelivery(robot);
                 return undefined;
+            case "hasIncomingDelivery":
+                return (
+                    this.firstUnclaimedInbound() !== undefined &&
+                    this.findRoom() !== undefined
+                );
             case "nearestFreeStorageSlot":
                 return this.storageSlotHandle();
             case "storeTo":
                 this.actStoreTo(robot, targetArg(args[0]));
+                return undefined;
+
+            // ---- idle / parking ----
+            case "park":
+                this.actPark(robot);
                 return undefined;
 
             default:
@@ -795,6 +808,22 @@ export class GridSim {
     /** Action: step toward a target (pure movement, no work bookkeeping). */
     private actGoTo(robot: Robot, cell: Cell): void {
         this.moveToward(robot, cell);
+    }
+
+    /**
+     * Action: park out of the way by pathing back to this robot's own home cell
+     * (its distinct spawn cell). A pure movement leg like {@link actGoTo}: it
+     * steps one cell per tick toward home and, once landed, clears the goal so
+     * the robot sits idle there instead of loitering in the traffic bands. A
+     * no-op once already home. Home cells are distinct per robot, so parked
+     * robots never contend for the same resting cell.
+     */
+    private actPark(robot: Robot): void {
+        robot.activity = "idle";
+        if (this.moveToward(robot, robot.home)) {
+            robot.goal = undefined;
+            robot.path = [];
+        }
     }
 
     // ---- bundled action primitives (policy-invoked) ----
