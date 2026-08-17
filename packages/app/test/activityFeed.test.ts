@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { LogEvent } from "wpl-harness-server/protocol";
 import {
-    feedRows,
+    feedRowsWithLogEvents,
     formatFeedTime,
 } from "../src/renderer/src/shell/activityFeed";
 
@@ -9,7 +9,7 @@ import {
 function log(over: Partial<LogEvent> & { at: number }): LogEvent {
     return {
         kind: "log",
-        level: "info",
+        level: "phase",
         message: "phase → planning",
         ...over,
     };
@@ -27,20 +27,20 @@ describe("formatFeedTime", () => {
 describe("feedRows", () => {
     test("shapes events oldest-first with stable keys and formatted times", () => {
         const t0 = new Date(2026, 6, 20, 12, 0, 0).getTime();
-        const rows = feedRows([
+        const rows = feedRowsWithLogEvents([
             log({ at: t0, message: "requestImprovement" }),
             log({ at: t0 + 1000, level: "warn", message: "1 diagnostic" }),
         ]);
         expect(rows).toEqual([
             {
                 key: `0-${t0}`,
-                time: "12:00:00",
-                level: "info",
+                kind: "log",
+                level: "phase",
                 message: "requestImprovement",
             },
             {
                 key: `1-${t0 + 1000}`,
-                time: "12:00:01",
+                kind: "log",
                 level: "warn",
                 message: "1 diagnostic",
             },
@@ -49,7 +49,7 @@ describe("feedRows", () => {
 
     test("carries the optional detail block through", () => {
         const at = new Date(2026, 6, 20, 12, 0, 0).getTime();
-        const rows = feedRows([
+        const rows = feedRowsWithLogEvents([
             log({
                 at,
                 level: "error",
@@ -62,11 +62,11 @@ describe("feedRows", () => {
 
     test("omits detail when absent", () => {
         const at = new Date(2026, 6, 20, 12, 0, 0).getTime();
-        const rows = feedRows([log({ at })]);
+        const rows = feedRowsWithLogEvents([log({ at })]);
         expect("detail" in rows[0]).toBe(false);
     });
 
     test("returns an empty list for no events", () => {
-        expect(feedRows([])).toEqual([]);
+        expect(feedRowsWithLogEvents([])).toEqual([]);
     });
 });

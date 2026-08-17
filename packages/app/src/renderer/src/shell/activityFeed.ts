@@ -1,4 +1,4 @@
-import type { LogEvent } from "wpl-harness-server/protocol";
+import type { LogEvent, WireWorkflowResult } from "wpl-harness-server/protocol";
 
 // pure derivation for the AI activity feed (ADR-0025 observability). Kept out of
 // the .tsx component so the row shaping and time formatting stay unit-testable
@@ -8,8 +8,8 @@ import type { LogEvent } from "wpl-harness-server/protocol";
 export interface FeedRow {
     /** Stable React key for the row. */
     readonly key: string;
-    /** Local wall-clock time (HH:MM:SS) the line was emitted. */
-    readonly time: string;
+    /** Kind of message, displayed to the user */
+    readonly kind: string;
     /** Severity, mapped from the log level, for row styling. */
     readonly level: LogEvent["level"];
     /** The one-line message. */
@@ -38,17 +38,62 @@ export function formatFeedTime(at: number): string {
  * @param logs the log events collected for the current pass.
  * @returns the rows to render in the activity feed.
  */
-export function feedRows(logs: readonly LogEvent[]): readonly FeedRow[] {
+export function feedRowsWithLogEvents(
+    logs: readonly LogEvent[],
+): readonly FeedRow[] {
     const rows: FeedRow[] = [];
     for (let i = 0; i < logs.length; i += 1) {
         const log = logs[i];
         rows.push({
             key: `${i}-${log.at}`,
-            time: formatFeedTime(log.at),
+            kind: log.kind,
             level: log.level,
             message: log.message,
             ...(log.detail ? { detail: log.detail } : {}),
         });
+    }
+    return rows;
+}
+
+function isLogEvent(obj: unknown): obj is LogEvent {
+    return (
+        obj instanceof Object &&
+        (obj as { kind: string })["kind"] !== undefined &&
+        (obj as { kind: string })["kind"] === "log"
+    );
+}
+
+/**
+ * Shape the pushed log events into renderable feed rows, oldest first. The key
+ * combines the index with the timestamp so repeated identical lines stay stable.
+ *
+ * @param logs the log events collected for the current pass.
+ * @returns the rows to render in the activity feed.
+ */
+export function feedHistoryWithLogEvents(
+    logs: readonly (LogEvent | WireWorkflowResult)[],
+): readonly FeedRow[] {
+    const rows: FeedRow[] = [];
+    for (let i = 0; i < logs.length; i += 1) {
+        const log = logs[i];
+        if (isLogEvent(log)) {
+            // log event
+            rows.push({
+                key: `${i}-${log.at}`,
+                kind: log.level === "phase" ? "phase" : log.kind,
+                level: log.level === "phase" ? "info" : log.level,
+                message: log.message,
+                ...(log.detail ? { detail: log.detail } : {}),
+            });
+        } else {
+            // workflow result
+            rows.push({
+                key: `${i}`,
+                kind: "result",
+                level: "info",
+                message: log.reportText,
+            });
+        }
     }
     return rows;
 }

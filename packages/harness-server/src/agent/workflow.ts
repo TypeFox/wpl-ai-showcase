@@ -60,7 +60,7 @@ export type WorkflowPhase =
 export type PhaseListener = (phase: WorkflowPhase) => void;
 
 /** Severity of a {@link WorkflowLog}. Mirrors the protocol's `LogLevel`. */
-export type WorkflowLogLevel = "info" | "warn" | "error";
+export type WorkflowLogLevel = "info" | "warn" | "error" | "phase";
 
 /** One observability line emitted as the workflow runs. */
 export interface WorkflowLog {
@@ -146,6 +146,13 @@ export interface WorkflowResult {
 }
 
 /**
+ * Crafts a system message
+ */
+function sys(msg: string): string {
+    return `SYSTEM: ${msg}`;
+}
+
+/**
  * Run one fixed six-step pass for a request. The app drives steps 1, 2, 4, 5, 6
  * as direct in-process calls; step 3 is the single model call. Terminates with a
  * before/after findings report; never auto-retries on the metric outcome.
@@ -173,10 +180,10 @@ export async function runWorkflow(
     // both mark each step boundary.
     const emit = (phase: WorkflowPhase): void => {
         config.onPhase?.(phase);
-        log("info", `phase → ${phase}`);
+        log("phase", phase);
     };
 
-    log("info", `requestImprovement: "${request}"`);
+    log("info", `user: "${request}"`);
 
     // step 1 — observe (only meaningful if the sim is actually running).
     emit("observing");
@@ -232,7 +239,7 @@ export async function runWorkflow(
             plan,
             applied: false,
             applyDiagnostics: apply.diagnostics,
-            reportText: buildBlockedReport(request, plan, apply.diagnostics),
+            reportText: buildBlockedReport(plan, apply.diagnostics),
         };
     }
 
@@ -255,7 +262,7 @@ export async function runWorkflow(
         horizonTicks,
         plan,
         applied: true,
-        reportText: buildReport(request, before, after, horizonTicks, plan),
+        reportText: buildReport(before, after, horizonTicks, plan),
         editedSource: ctx.draft.source,
     };
 }
@@ -297,12 +304,34 @@ async function runPlanStep(
         PLAN_STEP_TOOL_NAMES.has(tool.name),
     ) as Tool[];
 
-    const system = `${SYSTEM_PRIMER}\n\n${PLAN_STEP_SYNTAX}`;
+    // base system prompt
+    const system = `## PRIMER
+${SYSTEM_PRIMER}
+
+${PLAN_STEP_SYNTAX}
+`;
     const observed =
         before === null
             ? "The simulation is not currently running, so there is no telemetry to observe yet."
-            : `Current telemetry (factual symptoms only):\n${JSON.stringify(before, null, 2)}`;
-    const task = `${request}\n\n${observed}\n\nThe current policy is:\n\n${policyBefore}\n\nReason about what to change, then call writePolicy with the full revised policy. After each writePolicy you will receive real diagnostics; if there are errors, fix them and write again. When the policy is clean and you are satisfied, stop and briefly explain your change.`;
+            : `Current telemetry:\n${JSON.stringify(before, null, 2)}`;
+    const extendedSysPrompt = `${system}
+
+## OBSERVED STATUS
+${observed}
+
+## CURRENT WPL POLICY
+\`\`\`wpl
+${policyBefore}
+\`\`\`
+
+## NOTES ON CHANGES
+
+If the user requests a change, reason about it, then call \`writePolicy\` with the full revised policy.
+After each \`writePolicy\` you will receive real diagnostics.
+If there are errors, fix them and write again.
+When the policy is clean and you are satisfied, stop and briefly explain your change.
+    `;
+    const task = `### User Request\n\n${request}`;
 
     const log = (
         level: WorkflowLogLevel,
@@ -324,15 +353,21 @@ async function runPlanStep(
     ) {
         log(
             "info",
-            `llm.request turn ${iteration + 1}/${PLAN_LOOP_ITERATION_CAP} model=${bounds.model} maxTokens=${bounds.maxTokens} — awaiting Claude…`,
+            sys(
+                `request: ${iteration + 1}/${PLAN_LOOP_ITERATION_CAP} model=${bounds.model} maxTokens=${bounds.maxTokens}, awaiting response...`,
+            ),
         );
         const startedAt = Date.now();
         const response = await client.messages.create({
             model: bounds.model,
             max_tokens: bounds.maxTokens,
-            system,
+            system: extendedSysPrompt,
             tools: planTools,
             messages,
+            stop_sequences: [
+                "<promise>DONE_CHANGED</promise>",
+                "<promise>DONE_ANSWERED</promise>",
+            ],
         });
         const elapsedMs = Date.now() - startedAt;
         const responseToolNames = response.content
@@ -340,9 +375,23 @@ async function runPlanStep(
             .map((block) => block.name);
         log(
             "info",
-            `llm.response ${(elapsedMs / 1000).toFixed(1)}s stop=${response.stop_reason ?? "?"} in=${response.usage?.input_tokens ?? "?"}tok out=${response.usage?.output_tokens ?? "?"}tok tools=[${responseToolNames.join(", ")}]`,
+            sys(
+                `response: ${(elapsedMs / 1000).toFixed(1)}s stop=${response.stop_reason ?? "?"} in=${response.usage?.input_tokens ?? "?"}tok out=${response.usage?.output_tokens ?? "?"}tok tools=[${responseToolNames.join(", ")}]`,
+            ),
         );
         messages.push({ role: "assistant", content: response.content });
+        // give raw response too
+        // const logResponse: string[] = [];
+        // for (const c of response.content) {
+        //     if (c.type === 'text') {
+        //         logResponse.push(`[LLM] ${c.text}`);
+        //     } else if (c.type === 'thinking' && c.thinking !== "") {
+        //         logResponse.push(`[LLM Thinking] ${c.thinking}`);
+        //     }
+        // }
+        // if (logResponse.length > 0) {
+        //     log("info", sys(`Message types received: ${logResponse.join('\n')}`));
+        // }
 
         const toolUses = response.content.filter(
             (block) => block.type === "tool_use",
@@ -352,7 +401,9 @@ async function runPlanStep(
             lastDiagnostics = await currentDiagnostics(ctx);
             log(
                 "info",
-                `plan loop ended — model satisfied (draft diagnostics ${lastDiagnostics.length === 0 ? "clear" : `= ${lastDiagnostics.length}`})`,
+                sys(
+                    `plan loop ended — model satisfied (draft diagnostics ${lastDiagnostics.length === 0 ? "clear" : `= ${lastDiagnostics.length}`})`,
+                ),
             );
             return {
                 finalText: collectText(response),
@@ -373,7 +424,7 @@ async function runPlanStep(
                 // first write → the AI is editing: flip the UI to the editor.
                 if (!emittedEditing) {
                     bounds.onPhase?.("editing");
-                    log("info", "phase → editing");
+                    log("phase", "editing");
                     emittedEditing = true;
                 }
                 // app auto-runs diagnostics after every write and folds them in.
@@ -401,7 +452,7 @@ async function runPlanStep(
 
             log(
                 result.ok ? "info" : "warn",
-                `tool ${toolUse.name} → ${result.ok ? "ok" : "error"}`,
+                `tool call '${toolUse.name}' → ${result.ok ? "ok" : "error"}`,
                 result.ok ? undefined : result.error,
             );
             toolResults.push({
@@ -419,7 +470,9 @@ async function runPlanStep(
         if (tries >= bounds.maxPlanTries && lastDiagnostics.length > 0) {
             log(
                 "warn",
-                `plan loop stopped — fix budget exhausted (${tries}/${bounds.maxPlanTries}) with ${lastDiagnostics.length} diagnostic(s) remaining`,
+                sys(
+                    `plan loop stopped — fix budget exhausted (${tries}/${bounds.maxPlanTries}) with ${lastDiagnostics.length} diagnostic(s) remaining`,
+                ),
             );
             return {
                 finalText: "",
@@ -434,7 +487,9 @@ async function runPlanStep(
     lastDiagnostics = await currentDiagnostics(ctx);
     log(
         "warn",
-        `plan loop hit iteration cap (${PLAN_LOOP_ITERATION_CAP} turns) — draft diagnostics ${lastDiagnostics.length === 0 ? "clear" : `= ${lastDiagnostics.length}`}`,
+        sys(
+            `plan loop hit iteration cap (${PLAN_LOOP_ITERATION_CAP} turns) — draft diagnostics ${lastDiagnostics.length === 0 ? "clear" : `= ${lastDiagnostics.length}`}`,
+        ),
     );
     return {
         finalText: "",
@@ -483,32 +538,36 @@ function isSource(data: unknown): data is { source: string } {
  * the change was "good" beyond stating the numbers.
  */
 function buildReport(
-    request: string,
+    // request: string,
     before: TelemetrySummary | null,
     after: TelemetrySummary,
     horizonTicks: number,
     plan: PlanStepResult,
 ): string {
     const lines: string[] = [];
-    lines.push(`Request: ${request}`);
+    // lines.push(`Request: ${request}`);
     lines.push("");
     if (plan.finalText.length > 0) {
-        lines.push(`Plan: ${plan.finalText}`);
+        lines.push(`AI: ${plan.finalText}`);
         lines.push("");
     }
     lines.push(
-        `Applied the revised policy and restarted on the same seed; observed ${horizonTicks} ticks.`,
+        sys(
+            `Applied the revised policy and restarted on the same seed; observed ${horizonTicks} ticks.`,
+        ),
     );
     if (before === null) {
         lines.push(
-            "No 'before' telemetry was available (the sim was not running at the start of this pass).",
+            sys(
+                "No 'before' telemetry was available (the sim was not running at the start of this pass).",
+            ),
         );
         lines.push("");
         lines.push(`After:\n${JSON.stringify(after, null, 2)}`);
         return lines.join("\n");
     }
     lines.push("");
-    lines.push("Before/after (factual):");
+    lines.push(sys("Before/after (factual):"));
     lines.push(
         formatDelta(
             "Fulfillment rate %",
@@ -549,19 +608,21 @@ function buildReport(
 
 /** Report for a pass whose apply was blocked by the compiler (no restart). */
 function buildBlockedReport(
-    request: string,
+    // request: string,
     plan: PlanStepResult,
     diagnostics: readonly PolicyDiagnostic[],
 ): string {
     const lines: string[] = [];
-    lines.push(`Request: ${request}`);
+    // lines.push(`Request: ${request}`);
     lines.push("");
     if (plan.finalText.length > 0) {
         lines.push(`Plan: ${plan.finalText}`);
         lines.push("");
     }
     lines.push(
-        `The revised policy did not compile, so it was not applied and the previous policy is still running. ${diagnostics.length} diagnostic(s):`,
+        sys(
+            `The revised policy did not compile, so it was not applied and the previous policy is still running. ${diagnostics.length} diagnostic(s):`,
+        ),
     );
     for (const diag of diagnostics) {
         lines.push(`- ${diag.message}`);

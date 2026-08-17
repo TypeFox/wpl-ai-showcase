@@ -57,9 +57,7 @@ export interface HarnessContextValue {
      * The observability lines pushed during improvement passes, oldest first.
      * Feeds the left-panel activity feed so a stalling pass is visible.
      */
-    readonly logs: readonly LogEvent[];
-    /** The most recent completed improvement pass, or null before any pass. */
-    readonly lastResult: WireWorkflowResult | null;
+    readonly logs: readonly (LogEvent | WireWorkflowResult)[];
     start(): void;
     stop(): void;
     /**
@@ -104,10 +102,9 @@ export function HarnessProvider({
     const [window, setWindow] = useState<TickWindow | undefined>(undefined);
     const [state, setState] = useState<HarnessState | undefined>(undefined);
     const [phase, setPhase] = useState<WorkflowPhaseName | null>(null);
-    const [logs, setLogs] = useState<readonly LogEvent[]>([]);
-    const [lastResult, setLastResult] = useState<WireWorkflowResult | null>(
-        null,
-    );
+    const [logs, setLogs] = useState<
+        readonly (LogEvent | WireWorkflowResult)[]
+    >([]);
 
     // the client is held in a ref so the control verbs can reach it without
     // re-running the connection effect; the effect owns its full lifecycle.
@@ -168,7 +165,6 @@ export function HarnessProvider({
             state,
             phase,
             logs,
-            lastResult,
             start: () => {
                 void clientRef.current?.startRun().then(applyState);
             },
@@ -193,14 +189,12 @@ export function HarnessProvider({
                     throw new Error("harness client is not connected");
                 }
                 // start each pass with a fresh feed so the lines shown always
-                // belong to the pass in flight.
-                setLogs([]);
                 const result = await client.requestImprovement(params);
-                setLastResult(result);
+                setLogs((prev) => [...prev, result].slice(-MAX_FEED_LINES));
                 return result;
             },
         };
-    }, [status, url, running, window, state, phase, logs, lastResult]);
+    }, [status, url, running, window, state, phase, logs]);
 
     return (
         <HarnessContext.Provider value={value}>

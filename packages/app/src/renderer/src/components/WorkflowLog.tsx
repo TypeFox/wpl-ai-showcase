@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { LogEvent } from "wpl-harness-server/protocol";
-import { feedRows } from "../shell/activityFeed";
+import { feedRowsWithLogEvents } from "../shell/activityFeed";
 
 // the scrolling AI-activity feed for one improvement pass (ADR-0025
 // observability). Thin by design: the row shaping + time formatting is the pure
@@ -31,7 +31,7 @@ export function WorkflowLog({
         return null;
     }
 
-    const rows = feedRows(logs);
+    const rows = feedRowsWithLogEvents(logs);
     return (
         <div className="workflow-log" data-testid="workflow-log">
             <h3 className="workflow-log-title">AI Activity</h3>
@@ -42,7 +42,6 @@ export function WorkflowLog({
                         className="workflow-log-row"
                         data-level={row.level}
                     >
-                        <span className="workflow-log-time">{row.time}</span>
                         <span className="workflow-log-message">
                             {row.message}
                         </span>

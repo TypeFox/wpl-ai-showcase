@@ -6,8 +6,7 @@ import { useState } from "react";
 import { useHarness } from "../harness/HarnessProvider";
 import { usePolicySource } from "../shell/policySource";
 import { ConnectionStatus } from "./ConnectionStatus";
-import { WorkflowLog } from "./WorkflowLog";
-import { WorkflowReport } from "./WorkflowReport";
+import { ChatHistory } from "./ChatHistory";
 
 /** Human-readable label per workflow phase (matches the six-step workflow). */
 const PHASE_LABEL: Record<string, string> = {
@@ -28,7 +27,7 @@ export function LeftPanel({
 }: {
     style?: React.CSSProperties;
 }): React.JSX.Element {
-    const { phase, logs, lastResult, requestImprovement } = useHarness();
+    const { phase, logs, requestImprovement } = useHarness();
     const { policySource, setPolicySource } = usePolicySource();
     const [request, setRequest] = useState("");
     const [submitting, setSubmitting] = useState(false);
@@ -78,11 +77,25 @@ export function LeftPanel({
         <aside className="left-panel" data-testid="left-panel" style={style}>
             <h1 className="left-panel-title">Warehouse Robotics Sim</h1>
             <section className="left-panel-section">
-                <h2>Harness</h2>
-                <ConnectionStatus />
+                <h2>Harness</h2> <ConnectionStatus />
             </section>
             <section className="left-panel-section">
                 <h2>AI Workflow</h2>
+                {phase === null ? (
+                    <p className="placeholder">
+                        Ask the agent to improve the policy — the scripted
+                        six-step workflow runs one pass and reports back.
+                    </p>
+                ) : (
+                    <p
+                        className="workflow-phase"
+                        data-testid="workflow-phase"
+                        data-phase={phase}
+                    >
+                        {PHASE_LABEL[phase] ?? phase}
+                    </p>
+                )}
+                <ChatHistory entries={logs} />
                 <form
                     className="ask-agent"
                     data-testid="ask-agent"
@@ -107,7 +120,7 @@ export function LeftPanel({
                         data-testid="ask-agent-submit"
                         disabled={!canSubmit}
                     >
-                        {submitting ? "Running…" : "Ask the agent"}
+                        {submitting ? "Running..." : "Ask the agent"}
                     </button>
                     {error !== null ? (
                         <p className="ask-agent-error" role="alert">
@@ -115,32 +128,6 @@ export function LeftPanel({
                         </p>
                     ) : null}
                 </form>
-                {phase === null ? (
-                    <p className="placeholder">
-                        Ask the agent to improve the policy — the scripted
-                        six-step workflow runs one pass and reports back.
-                    </p>
-                ) : (
-                    <p
-                        className="workflow-phase"
-                        data-testid="workflow-phase"
-                        data-phase={phase}
-                    >
-                        {PHASE_LABEL[phase] ?? phase}
-                    </p>
-                )}
-                <WorkflowLog logs={logs} />
-                {lastResult !== null ? (
-                    <WorkflowReport result={lastResult} />
-                ) : null}
-            </section>
-            <section className="left-panel-section">
-                <h2>Controls</h2>
-                <p className="placeholder">
-                    Presenter scenario dials and the user-only reseed control
-                    live with the sim view (right pane). They are deliberately
-                    not part of the AI tool surface (ADR-0011).
-                </p>
             </section>
         </aside>
     );

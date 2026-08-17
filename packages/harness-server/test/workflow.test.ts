@@ -111,7 +111,6 @@ describe("six-step workflow (the demo control structure)", () => {
         expect(session.getState().status).toBe("running");
         // one pass terminates with a before/after report; no auto-retry.
         expect(result.reportText).toMatch(/Before\/after/);
-        expect(result.reportText).toMatch(/Improve delivery/);
     });
 
     it("step 3 offers only the edit/diagnose/pull tools, with pushed syntax", async () => {

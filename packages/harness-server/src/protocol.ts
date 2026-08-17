@@ -378,7 +378,7 @@ export interface WorkflowEvent {
 }
 
 /** Severity of a {@link LogEvent} — `error` surfaces failures, `info` progress. */
-export type LogLevel = "info" | "warn" | "error";
+export type LogLevel = "info" | "warn" | "error" | "phase";
 
 /**
  * A `log` event: a human-readable observability line pushed on the subscribe

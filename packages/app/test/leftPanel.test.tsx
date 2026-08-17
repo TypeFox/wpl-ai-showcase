@@ -120,7 +120,7 @@ describe("LeftPanel ask-agent input", () => {
         // in flight: input disabled, button shows the running label.
         await waitFor(() => expect(input.disabled).toBe(true));
         expect(screen.getByTestId("ask-agent-submit").textContent).toBe(
-            "Running…",
+            "Running...",
         );
 
         deferredResolve?.({ reportText: "before/after" });
