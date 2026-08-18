@@ -4,7 +4,6 @@ import {
     createAgentContext,
     type MessagesClient,
     runWorkflow,
-    type WorkflowLog,
     type WorkflowResult,
 } from "./agent/index.js";
 import { compileDefaultPolicy, PolicyCompiler } from "./apply.js";
@@ -22,6 +21,7 @@ import {
 } from "./protocol.js";
 import { GridSim } from "./sim.js";
 import { TelemetryStore } from "./telemetry.js";
+import type { WorkflowLog } from "./agent/workflow.js";
 
 /** Default wall-clock tick interval (ms); the 1x speed. */
 export const DEFAULT_TICK_INTERVAL_MS = 250;

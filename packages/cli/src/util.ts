@@ -4,7 +4,7 @@ import * as path from "node:path";
 import * as fs from "node:fs";
 import { URI } from "langium";
 
-export async function extractDocument(
+async function extractDocument(
     fileName: string,
     services: LangiumCoreServices,
 ): Promise<LangiumDocument> {

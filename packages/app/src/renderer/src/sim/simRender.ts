@@ -21,7 +21,7 @@ export interface ScreenPoint {
 export type Rgba = readonly [number, number, number, number];
 
 /** A grid cell coordinate (mirrors the wire `Cell`, kept local to stay DOM-free). */
-export interface GridCell {
+interface GridCell {
     readonly x: number;
     readonly y: number;
 }
@@ -44,7 +44,7 @@ export interface SceneTile {
  * rgba so a carrying robot and stored stock can be tinted by item color. An
  * unknown name falls back via {@link itemColorRgba}.
  */
-export const ITEM_RGBA: Readonly<Record<string, Rgba>> = {
+const ITEM_RGBA: Readonly<Record<string, Rgba>> = {
     red: [0.9, 0.3, 0.3, 1],
     green: [0.4, 0.85, 0.4, 1],
     blue: [0.35, 0.6, 0.95, 1],
@@ -55,7 +55,7 @@ export const ITEM_RGBA: Readonly<Record<string, Rgba>> = {
 const FALLBACK_ITEM_RGBA: Rgba = [0.7, 0.7, 0.7, 1];
 
 /** A palette giving each robot a stable, distinct body color (by id). */
-export const ROBOT_RGBA: readonly Rgba[] = [
+const ROBOT_RGBA: readonly Rgba[] = [
     [0.9, 0.3, 0.3, 1],
     [0.3, 0.7, 0.9, 1],
     [0.4, 0.85, 0.4, 1],

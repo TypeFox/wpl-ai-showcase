@@ -9,8 +9,6 @@ import { type TickWindow, useHarness } from "../harness/HarnessProvider";
 import { DEFAULT_POLICY } from "../shell/defaultPolicy";
 import { usePolicySource } from "../shell/policySource";
 
-export type { TickWindow };
-
 /** What {@link useSimRun} exposes to the sim view. */
 export interface SimRun {
     readonly connection: ConnectionStatus;

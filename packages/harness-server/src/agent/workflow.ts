@@ -57,10 +57,10 @@ export type WorkflowPhase =
     | "reported";
 
 /** Sink for workflow phase transitions (ADR-0025). Server wires it to the wire. */
-export type PhaseListener = (phase: WorkflowPhase) => void;
+type PhaseListener = (phase: WorkflowPhase) => void;
 
 /** Severity of a {@link WorkflowLog}. Mirrors the protocol's `LogLevel`. */
-export type WorkflowLogLevel = "info" | "warn" | "error" | "phase";
+type WorkflowLogLevel = "info" | "warn" | "error" | "phase";
 
 /** One observability line emitted as the workflow runs. */
 export interface WorkflowLog {
@@ -76,7 +76,7 @@ export interface WorkflowLog {
  * callback so `agent/` imports nothing from the protocol or DOM (ADR-0017); the
  * session wires it to both stdout and the `log` event stream.
  */
-export type LogListener = (log: WorkflowLog) => void;
+type LogListener = (log: WorkflowLog) => void;
 
 /** Configuration for one six-step workflow pass. */
 export interface WorkflowConfig {
@@ -105,7 +105,7 @@ export interface WorkflowConfig {
 }
 
 /** The outcome of the step-3 plan / self-correction sub-loop. */
-export interface PlanStepResult {
+interface PlanStepResult {
     /** The model's final assistant text (its plan rationale). */
     readonly finalText: string;
     /** The tool names the model called in the sub-loop, in order. */

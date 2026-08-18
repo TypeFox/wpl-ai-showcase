@@ -73,8 +73,8 @@ export interface RobotContext {
     call(fn: string, args: readonly WplValue[]): WplValue | undefined;
 }
 
-/** Thrown by an unresolved builtin or a malformed artifact node — a real bug. */
-export class InterpretError extends Error {
+/** Thrown by an unresolved builtin or a malformed artifact node */
+class InterpretError extends Error {
     constructor(message: string) {
         super(message);
         this.name = "InterpretError";

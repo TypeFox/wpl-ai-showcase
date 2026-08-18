@@ -12,7 +12,7 @@ import * as AST from "./generated/ast.js";
  * I.e. typechecking hit an abnormal non-recoverable case,
  * such as trying to type check a node that we never had logic to handle
  */
-export class TCError extends Error {
+class TCError extends Error {
     public code?: number;
     constructor(message: string, code?: number) {
         super(message);
@@ -496,23 +496,14 @@ function tc(node: AstNode): LanguageType {
 export type TCResult = TCPass | TCFail | TCSkip;
 
 /** Result when a subtree could not be type checked and was skipped. */
-export interface TCSkip {
+interface TCSkip {
     skipped: true;
-}
-
-export function isPass(o: unknown): o is TCPass {
-    // rework as a prototype check
-    return o instanceof Object && !!(o as { type: unknown })["type"];
-}
-
-export function isSkip(o: unknown): o is TCSkip {
-    return o instanceof Object && (o as { skipped?: unknown }).skipped === true;
 }
 
 /**
  * Resulting language type of a check
  */
-export interface TCPass {
+interface TCPass {
     type: LanguageType;
 }
 

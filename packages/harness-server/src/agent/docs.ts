@@ -16,7 +16,7 @@
 import { builtins } from "wpl-language";
 
 /** A single documentation topic: a short label and its content. */
-export interface DocTopic {
+interface DocTopic {
     /** One-line summary shown in the topic index. */
     readonly summary: string;
     /** The full topic content returned when the AI pulls this topic. */

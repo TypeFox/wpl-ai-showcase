@@ -43,6 +43,7 @@ import {
     type WplMaybe,
     type WplValue,
 } from "./interpreter.js";
+import type { RobotActivity } from "./protocol.js";
 
 /** The target robot count for the demo (ADR-0008: 8 robots, index order 0->7). */
 export const ROBOT_COUNT = 8;
@@ -61,7 +62,7 @@ export const DEFAULT_GRID_SIZE = 32;
  * recomputed after this many ticks even without a block, exposing the
  * freshness/cost tradeoff the AI will later tune from telemetry.
  */
-export const DEFAULT_RECOMPUTE_PATH_AFTER_TICKS = 8;
+const DEFAULT_RECOMPUTE_PATH_AFTER_TICKS = 8;
 
 /**
  * The number of chargers on the grid. Deliberately fewer than {@link ROBOT_COUNT}
@@ -71,26 +72,20 @@ export const DEFAULT_RECOMPUTE_PATH_AFTER_TICKS = 8;
 export const CHARGER_COUNT = 3;
 
 /** Full battery level; robots start fully charged. */
-export const MAX_BATTERY = 100;
+const MAX_BATTERY = 100;
 
 /** Default battery units drained per tick while a robot is not charging. */
-export const DEFAULT_BATTERY_DRAIN_PER_TICK = 0.2;
+const DEFAULT_BATTERY_DRAIN_PER_TICK = 0.2;
 
 /** Battery units restored per tick while a robot sits on a charger. */
-export const DEFAULT_CHARGE_PER_TICK = 5;
-
-/**
- * Battery fraction (0..1) below which a robot abandons work and seeks a charger.
- * Above it the robot keeps working; below it survival takes priority.
- */
-export const LOW_BATTERY_FRACTION = 0.3;
+const DEFAULT_CHARGE_PER_TICK = 5;
 
 /**
  * Battery fraction (0..1) at or above which a charging robot returns to work.
- * The gap to {@link LOW_BATTERY_FRACTION} creates hysteresis so robots do not
+ * The gap to the current min battery fraction creates hysteresis so robots do not
  * thrash on and off the scarce chargers.
  */
-export const CHARGED_ENOUGH_FRACTION = 0.8;
+const CHARGED_ENOUGH_FRACTION = 0.8;
 
 /** Default finite capacity of each storage container (put-away is bounded). */
 export const DEFAULT_STORAGE_CAPACITY = 1;
@@ -101,10 +96,10 @@ export const DEFAULT_STORAGE_CAPACITY = 1;
  * behavior has room to fulfill; presenters dial this down to manufacture
  * pressure.
  */
-export const DEFAULT_ORDER_TTL_TICKS = 200;
+const DEFAULT_ORDER_TTL_TICKS = 200;
 
 /** Default per-color order value — uniform to start; tunable later. */
-export const DEFAULT_ORDER_VALUE = 1;
+const DEFAULT_ORDER_VALUE = 1;
 
 /**
  * Default number of incoming orders (IMPL-PART-2-RESOLVED.md §2 dial). This is
@@ -118,17 +113,17 @@ export const DEFAULT_ORDER_COUNT = 12;
  * dial). The full middle band is laid out first, then trimmed to this many
  * containers so fewer, more-contended containers can be dialed in.
  */
-export const DEFAULT_STORAGE_CONTAINER_COUNT = 24;
+const DEFAULT_STORAGE_CONTAINER_COUNT = 24;
 
 /**
  * Default robot carry capacity (IMPL-PART-2-RESOLVED.md §2 dial). The built-in
  * behavior carries one item per trip, so a capacity of 1 is the natural floor;
  * the dial is exposed so presenters can widen it once multi-item trips exist.
  */
-export const DEFAULT_CARRY_CAPACITY = 1;
+const DEFAULT_CARRY_CAPACITY = 1;
 
 /** The closed palette of item/order colors used by the fulfillment flow. */
-export const ITEM_COLORS = ["red", "green", "blue", "yellow"] as const;
+const ITEM_COLORS = ["red", "green", "blue", "yellow"] as const;
 
 /** A single item color drawn from the closed {@link ITEM_COLORS} palette. */
 export type ItemColor = (typeof ITEM_COLORS)[number];
@@ -145,24 +140,8 @@ export interface Cell {
     readonly y: number;
 }
 
-/**
- * The lifecycle state of a robot under the built-in behavior. Fulfillment
- * (`toPickup`/`toDropoff`) and put-away (`toInput`/`toStore`) both drive the
- * same robots; the battery economy adds `toCharger`/`charging` and the terminal
- * `dead` state (a robot whose battery is exhausted — a permanent obstacle).
- */
-export type RobotActivity =
-    | "idle"
-    | "toPickup"
-    | "toDropoff"
-    | "toInput"
-    | "toStore"
-    | "toCharger"
-    | "charging"
-    | "dead";
-
 /** A single robot's discrete state at a tick boundary. */
-export interface RobotState {
+interface RobotState {
     /** Stable identity, equal to the robot's evaluation index (0->N-1). */
     readonly id: number;
     /** Cell column, 0 <= x < grid.width. */
@@ -178,7 +157,7 @@ export interface RobotState {
 }
 
 /** A storage container placed on the grid, holding a finite list of items. */
-export interface StorageState {
+interface StorageState {
     readonly id: number;
     readonly x: number;
     readonly y: number;
@@ -189,14 +168,14 @@ export interface StorageState {
 }
 
 /** A charger cell; robots occupy it to recharge (scarce, contended). */
-export interface ChargerState {
+interface ChargerState {
     readonly id: number;
     readonly x: number;
     readonly y: number;
 }
 
 /** An inbound item waiting at the input slot to be put away. */
-export interface InboundState {
+interface InboundState {
     readonly id: number;
     readonly color: ItemColor;
     /** True once a robot has claimed this inbound item for put-away. */
@@ -204,7 +183,7 @@ export interface InboundState {
 }
 
 /** A pending fulfillment order requesting an item of a given color. */
-export interface OrderState {
+interface OrderState {
     readonly id: number;
     readonly color: ItemColor;
     /** True once a robot has claimed this order (index-priority; no races). */

@@ -24,7 +24,8 @@
     "dependencies": {
         "chalk": "~5.6.2",
         "commander": "~15.0.0",
-        "wpl-language": "0.0.1"
+        "wpl-language": "0.0.1",
+        "langium": "^4.3.1"
     },
     "devDependencies": {
         "@types/node": "^22.20.0"

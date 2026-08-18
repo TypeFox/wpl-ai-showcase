@@ -29,7 +29,7 @@ interface TickRecord {
 }
 
 /** Orders/service metrics. */
-export interface OrdersServiceMetrics {
+interface OrdersServiceMetrics {
     readonly fulfilledPerMin: number;
     readonly expiredPerMin: number;
     readonly fulfillmentRatePct: number;
@@ -37,7 +37,7 @@ export interface OrdersServiceMetrics {
 }
 
 /** Battery health metrics. */
-export interface BatteryHealthMetrics {
+interface BatteryHealthMetrics {
     readonly avgBatteryPct: number;
     readonly chargingCount: number;
     readonly deadCount: number;
@@ -46,14 +46,14 @@ export interface BatteryHealthMetrics {
 }
 
 /** Throughput/flow balance metrics. */
-export interface ThroughputFlowMetrics {
+interface ThroughputFlowMetrics {
     readonly putAwayRate: number;
     readonly storageOccupancyPct: number;
     readonly inboundBacklog: number;
 }
 
 /** Motion/congestion metrics. */
-export interface MotionCongestionMetrics {
+interface MotionCongestionMetrics {
     readonly robotUtilPct: number;
     readonly blockedEventsPerMin: number;
     readonly avgPathLength: number;
