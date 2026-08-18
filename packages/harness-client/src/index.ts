@@ -1,6 +1,8 @@
 import {
     decode,
     encode,
+    type ApplyPolicyParams,
+    type ApplyPolicyResult,
     type HarnessEvent,
     type HarnessState,
     type RequestImprovementParams,
@@ -80,6 +82,14 @@ export interface HarnessClient {
      * the human presenter's control; the AI never calls it.
      */
     reseed(): Promise<HarnessState>;
+    /**
+     * Compile and install a WPL policy as the live strategy (ADR-0015, ADR-0024).
+     * On success the new strategy is installed and takes effect on the next
+     * restart; on failure the last-good strategy stays live and the returned
+     * diagnostics explain what blocked the apply. Used by the presenter Restart
+     * to push the current editor draft before replaying the run.
+     */
+    applyPolicy(params: ApplyPolicyParams): Promise<ApplyPolicyResult>;
     /**
      * Run one scripted six-step improvement pass for the user's verbatim request
      * (ADR-0025). Resolves with the before/after findings report; phase
@@ -217,6 +227,7 @@ export function createHarnessClient(
         setScenario: (config) => call("setScenario", config),
         setSpeed: (config) => call("setSpeed", config),
         reseed: () => call("reseed"),
+        applyPolicy: (params) => call<ApplyPolicyResult>("applyPolicy", params),
         requestImprovement: (params) =>
             call<WireWorkflowResult>("requestImprovement", params),
         subscribe: (onEvent) => {

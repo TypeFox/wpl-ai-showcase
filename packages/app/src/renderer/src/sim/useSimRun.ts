@@ -3,6 +3,7 @@ import type {
     HarnessState,
     ScenarioConfig,
     SpeedConfig,
+    WirePolicyDiagnostic,
 } from "wpl-harness-server/protocol";
 import { type TickWindow, useHarness } from "../harness/HarnessProvider";
 import { DEFAULT_POLICY } from "../shell/defaultPolicy";
@@ -23,11 +24,21 @@ export interface SimRun {
     readonly window: TickWindow | undefined;
     /** The latest full state snapshot (carries seed + scenario), if any. */
     readonly state: HarnessState | undefined;
+    /**
+     * The diagnostics from the most recent restart whose editor draft failed to
+     * compile, or null when it compiled clean (or none was attempted). The sim
+     * still restarts on the last-good strategy (ADR-0015); this lets the view
+     * tell the presenter that the edited draft did not take effect.
+     */
+    readonly applyError: readonly WirePolicyDiagnostic[] | null;
     start(): void;
     stop(): void;
     /**
      * Restart the run from the pinned seed, retaining the presenter scenario
-     * dials (not a reset to defaults). Immediately resumes running.
+     * dials (not a reset to defaults). Compiles and installs the current editor
+     * draft first so DSL edits take effect on the replay — a compile failure
+     * keeps the last-good strategy live and populates {@link applyError}.
+     * Immediately resumes running.
      */
     restart(): void;
     /**
@@ -58,16 +69,20 @@ export interface SimRun {
  */
 export function useSimRun(): SimRun {
     const harness = useHarness();
-    const { setPolicySource } = usePolicySource();
+    const { policySource, setPolicySource } = usePolicySource();
     return {
         connection: harness.status,
         running: harness.running,
         busy: harness.busy,
         window: harness.window,
         state: harness.state,
+        applyError: harness.applyError,
         start: harness.start,
         stop: harness.stop,
-        restart: harness.restart,
+        // restart compiles+installs the current editor draft before replaying so
+        // DSL edits made in the Policy Editor take effect on restart — the core
+        // edit-then-restart-to-see-the-result loop.
+        restart: () => harness.restart(policySource),
         reset: () => {
             // reset the on-screen program alongside the harness so the editor
             // draft matches the strategy the harness resets to.

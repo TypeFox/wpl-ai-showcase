@@ -52,6 +52,7 @@ export function SimView({ simRun }: { simRun: SimRun }): React.JSX.Element {
         busy,
         window: tickWindow,
         state,
+        applyError,
         start,
         stop,
         restart,
@@ -236,6 +237,15 @@ export function SimView({ simRun }: { simRun: SimRun }): React.JSX.Element {
                     </select>
                 </label>
             </div>
+            {applyError !== null && applyError.length > 0 ? (
+                <p
+                    className="sim-apply-error"
+                    data-testid="sim-apply-error"
+                    role="alert"
+                >
+                    {formatApplyError(applyError)}
+                </p>
+            ) : null}
             {state !== undefined ? (
                 <PresenterControls
                     seed={state.seed}
@@ -268,6 +278,21 @@ function selectedSpeedLabel(tickIntervalMs: number | undefined): string {
         }
     }
     return "1x";
+}
+
+/**
+ * Summarize the diagnostics from a restart whose editor draft failed to compile
+ * into a single presenter-facing line: the first error with its 1-based line,
+ * plus a count of any remainder. The run still restarts on the last-good policy
+ * (ADR-0015); this only tells the presenter the edited draft did not take effect.
+ */
+function formatApplyError(
+    diagnostics: readonly { message: string; line: number }[],
+): string {
+    const [first, ...rest] = diagnostics;
+    const where = `line ${first.line + 1}`;
+    const more = rest.length > 0 ? ` (+${rest.length} more)` : "";
+    return `Policy not applied — kept the last working version. ${where}: ${first.message}${more}`;
 }
 
 /** Match the canvas backing-store size to its displayed size (DPR-aware). */

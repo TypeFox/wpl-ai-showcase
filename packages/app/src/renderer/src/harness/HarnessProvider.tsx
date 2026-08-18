@@ -18,6 +18,7 @@ import type {
     ScenarioConfig,
     SpeedConfig,
     WireWorkflowResult,
+    WirePolicyDiagnostic,
     WorkflowPhaseName,
 } from "wpl-harness-server/protocol";
 import { resolveHarnessUrl } from "./resolveHarnessUrl";
@@ -64,13 +65,25 @@ export interface HarnessContextValue {
      * Feeds the left-panel activity feed so a stalling pass is visible.
      */
     readonly logs: readonly (LogEvent | WireWorkflowResult)[];
+    /**
+     * The diagnostics from the most recent restart whose editor draft failed to
+     * compile, or null when the last apply succeeded (or none was attempted). The
+     * run still restarts on the last-good strategy (ADR-0015); this surfaces to
+     * the presenter that the edited draft did not take effect.
+     */
+    readonly applyError: readonly WirePolicyDiagnostic[] | null;
     start(): void;
     stop(): void;
     /**
      * Restart the run from the pinned seed, retaining the presenter scenario
      * dials (not a reset to defaults). Immediately resumes running.
+     *
+     * @param policySource when provided, the editor draft is compiled and
+     * installed before the restart so DSL edits take effect on the replay. A
+     * compile failure keeps the last-good strategy live (ADR-0015) and populates
+     * {@link applyError}; the run restarts regardless.
      */
-    restart(): void;
+    restart(policySource?: string): void;
     /**
      * Reset the run to its shipped defaults (scenario dials, seed, and strategy)
      * and immediately resume running. Unlike {@link restart}, which retains the
@@ -118,6 +131,9 @@ export function HarnessProvider({
     const [logs, setLogs] = useState<
         readonly (LogEvent | WireWorkflowResult)[]
     >([]);
+    const [applyError, setApplyError] = useState<
+        readonly WirePolicyDiagnostic[] | null
+    >(null);
 
     // the client is held in a ref so the control verbs can reach it without
     // re-running the connection effect; the effect owns its full lifecycle.
@@ -182,14 +198,33 @@ export function HarnessProvider({
             phase,
             busy,
             logs,
+            applyError,
             start: () => {
                 void clientRef.current?.startRun().then(applyState);
             },
             stop: () => {
                 void clientRef.current?.stopRun().then(applyState);
             },
-            restart: () => {
-                void clientRef.current?.restartRun().then(applyState);
+            restart: (policySource) => {
+                const client = clientRef.current;
+                if (client === null || client === undefined) {
+                    return;
+                }
+                // a plain restart (no draft) just replays the last-good strategy.
+                if (policySource === undefined) {
+                    void client.restartRun().then(applyState);
+                    return;
+                }
+                // apply the editor draft first so DSL edits take effect on the
+                // replay. On a compile failure the last-good strategy stays live
+                // (ADR-0015); we surface the diagnostics but still restart.
+                void client
+                    .applyPolicy({ dsl: policySource })
+                    .then((result) => {
+                        setApplyError(result.ok ? null : result.diagnostics);
+                        return client.restartRun();
+                    })
+                    .then(applyState);
             },
             reset: () => {
                 void clientRef.current?.resetRun().then(applyState);
@@ -224,7 +259,7 @@ export function HarnessProvider({
                 return result;
             },
         };
-    }, [status, url, running, window, state, phase, logs]);
+    }, [status, url, running, window, state, phase, logs, applyError]);
 
     return (
         <HarnessContext.Provider value={value}>
