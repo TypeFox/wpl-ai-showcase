@@ -41,6 +41,9 @@
     "dependencies": {
         "langium": "~4.3.0"
     },
+    "peerDependencies": {
+        "vscode-languageserver-types": ">=3.18.0"
+    },
     "devDependencies": {
         "langium-cli": "~4.3.0"
     }

@@ -23,6 +23,7 @@
     },
     "dependencies": {
         "wpl-language": "0.0.1",
+        "langium": "^4.3.1",
         "vscode-languageserver": "~10.0.1"
     },
     "devDependencies": {

@@ -1,56 +1,12 @@
 {
     "$schema": "https://unpkg.com/knip@6/schema.json",
-    "ignore": [
-        "**/generated/**",
-        "**/out/**",
-        "**/out-web/**",
-        "**/dist/**",
-        "**/coverage/**"
-    ],
+    "ignoreDependencies": ["@codingame/monaco-vscode-editor-api"],
     "workspaces": {
-        ".": {
-            "entry": [".sandcastle/main.ts"],
-            "ignoreDependencies": []
-        },
-        "packages/language": {
-            "entry": ["src/index.ts", "langium-config.json"],
-            "ignoreDependencies": []
-        },
-        "packages/cli": {
-            "entry": ["bin/cli.js", "src/main.ts"],
-            "ignoreDependencies": []
-        },
-        "packages/extension": {
-            "entry": [
-                "src/extension/main.ts",
-                "src/language/main.ts",
-                "esbuild.mjs"
-            ],
-            "ignoreDependencies": []
-        },
-        "packages/ls-worker": {
-            "entry": ["src/main.ts", "esbuild.mjs"],
-            "ignoreDependencies": []
-        },
         "packages/harness-server": {
-            "entry": ["src/index.ts", "src/cli.ts", "bin/harness.js"],
-            "ignoreDependencies": []
-        },
-        "packages/harness-client": {
-            "entry": ["src/index.ts"],
-            "ignoreDependencies": []
+            "entry": ["src/index.ts", "src/cli.ts"]
         },
         "packages/app": {
-            "entry": [
-                "src/main/index.ts",
-                "src/preload/index.ts",
-                "src/renderer/src/main.tsx",
-                "src/renderer/src/web-main.tsx",
-                "electron.vite.config.ts",
-                "vite.web.config.ts",
-                "test/**/*.{test,spec}.{ts,tsx}"
-            ],
-            "ignoreDependencies": []
+            "entry": ["src/renderer/src/web-main.tsx"]
         }
     }
 }

@@ -24,7 +24,6 @@
         "@codingame/esbuild-import-meta-url-plugin": "^1.0.3",
         "@codingame/monaco-vscode-api": "~25.1.2",
         "@codingame/monaco-vscode-editor-api": "~25.1.2",
-        "@codingame/monaco-vscode-extension-api": "~25.1.2",
         "@codingame/monaco-vscode-keybindings-service-override": "~25.1.2",
         "@codingame/monaco-vscode-theme-defaults-default-extension": "~25.1.2",
         "monaco-languageclient": "~10.7.0",
