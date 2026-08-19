@@ -380,18 +380,6 @@ When the policy is clean and you are satisfied, stop and briefly explain your ch
             ),
         );
         messages.push({ role: "assistant", content: response.content });
-        // give raw response too
-        // const logResponse: string[] = [];
-        // for (const c of response.content) {
-        //     if (c.type === 'text') {
-        //         logResponse.push(`[LLM] ${c.text}`);
-        //     } else if (c.type === 'thinking' && c.thinking !== "") {
-        //         logResponse.push(`[LLM Thinking] ${c.thinking}`);
-        //     }
-        // }
-        // if (logResponse.length > 0) {
-        //     log("info", sys(`Message types received: ${logResponse.join('\n')}`));
-        // }
 
         const toolUses = response.content.filter(
             (block) => block.type === "tool_use",
@@ -538,14 +526,12 @@ function isSource(data: unknown): data is { source: string } {
  * the change was "good" beyond stating the numbers.
  */
 function buildReport(
-    // request: string,
     before: TelemetrySummary | null,
     after: TelemetrySummary,
     horizonTicks: number,
     plan: PlanStepResult,
 ): string {
     const lines: string[] = [];
-    // lines.push(`Request: ${request}`);
     lines.push("");
     if (plan.finalText.length > 0) {
         lines.push(`AI: ${plan.finalText}`);
@@ -608,12 +594,10 @@ function buildReport(
 
 /** Report for a pass whose apply was blocked by the compiler (no restart). */
 function buildBlockedReport(
-    // request: string,
     plan: PlanStepResult,
     diagnostics: readonly PolicyDiagnostic[],
 ): string {
     const lines: string[] = [];
-    // lines.push(`Request: ${request}`);
     lines.push("");
     if (plan.finalText.length > 0) {
         lines.push(`Plan: ${plan.finalText}`);
