@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
     batteryFillRgba,
+    buildPathableTiles,
     buildRobotTiles,
     buildTopologyTiles,
     interpolateRobots,
@@ -201,6 +202,61 @@ describe("buildTopologyTiles", () => {
     test("scales tile geometry linearly with the tile size", () => {
         const a = buildTopologyTiles(topology, 10);
         const b = buildTopologyTiles(topology, 20);
+        expect(b[0]?.cx).toBeCloseTo((a[0]?.cx ?? 0) * 2);
+        expect(b[0]?.hx).toBeCloseTo((a[0]?.hx ?? 0) * 2);
+    });
+});
+
+describe("buildPathableTiles", () => {
+    test("emits one tile per grid cell when nothing is blocked", () => {
+        const tiles = buildPathableTiles({ width: 3, height: 2 }, [], 10);
+        expect(tiles).toHaveLength(6);
+    });
+
+    test("excludes cells occupied by storage containers", () => {
+        const tiles = buildPathableTiles(
+            { width: 3, height: 2 },
+            [
+                { x: 1, y: 0 },
+                { x: 2, y: 1 },
+            ],
+            10,
+        );
+        // 6 cells minus 2 blocked = 4 pathable.
+        expect(tiles).toHaveLength(4);
+        // no pathable tile sits at a blocked cell's projected center.
+        const blocked = projectIso(1, 0, 10);
+        const onBlocked = tiles.find(
+            (t) =>
+                Math.abs(t.cx - blocked.sx) < 1e-6 &&
+                Math.abs(t.cy - blocked.sy) < 1e-6,
+        );
+        expect(onBlocked).toBeUndefined();
+    });
+
+    test("places each pathable diamond at its projected cell, inset within it", () => {
+        const tiles = buildPathableTiles({ width: 2, height: 2 }, [], 10);
+        const origin = tiles.find(
+            (t) => Math.abs(t.cx) < 1e-6 && Math.abs(t.cy) < 1e-6,
+        );
+        expect(origin).toBeDefined();
+        // inset: narrower than a full cell (half-width < tile) so the darker
+        // footprint shows through as thin gaps between tiles.
+        expect(origin!.hx).toBeLessThan(10);
+        expect(origin!.hx).toBeGreaterThan(0);
+    });
+
+    test("uses a single subtle color for every pathable cell", () => {
+        const tiles = buildPathableTiles({ width: 3, height: 3 }, [], 10);
+        const first = tiles[0]!.color;
+        for (const t of tiles) {
+            expect(t.color).toEqual(first);
+        }
+    });
+
+    test("scales tile geometry linearly with the tile size", () => {
+        const a = buildPathableTiles({ width: 2, height: 2 }, [], 10);
+        const b = buildPathableTiles({ width: 2, height: 2 }, [], 20);
         expect(b[0]?.cx).toBeCloseTo((a[0]?.cx ?? 0) * 2);
         expect(b[0]?.hx).toBeCloseTo((a[0]?.hx ?? 0) * 2);
     });

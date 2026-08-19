@@ -5,6 +5,7 @@
 // pipeline. It touches WebGPU only; the projection math lives in simRender.ts.
 
 import {
+    buildPathableTiles,
     buildRobotTiles,
     buildTopologyTiles,
     projectIso,
@@ -216,7 +217,8 @@ export class WebGpuSimRenderer {
     }
 
     /**
-     * Build the per-instance data in painter order: grid footprint, then the
+     * Build the per-instance data in painter order: grid footprint, the subtle
+     * pathable-cell diamonds (so the walkable route set is legible), then the
      * fixed I/O topology (floor markings + storage blocks), then one tile per
      * robot on top.
      */
@@ -226,9 +228,11 @@ export class WebGpuSimRenderer {
         tile: number,
         topology: Topology,
     ): { data: Float32Array<ArrayBuffer>; count: number } {
+        const pathableTiles = buildPathableTiles(grid, topology.storage, tile);
         const topologyTiles = buildTopologyTiles(topology, tile);
         const robotTiles = buildRobotTiles(robots, tile);
-        const count = 1 + topologyTiles.length + robotTiles.length;
+        const count =
+            1 + pathableTiles.length + topologyTiles.length + robotTiles.length;
         const data = new Float32Array(count * FLOATS_PER_INSTANCE);
 
         // instance 0: the grid footprint, a dim diamond spanning the whole grid.
@@ -244,9 +248,10 @@ export class WebGpuSimRenderer {
             [0.16, 0.18, 0.24, 1],
         );
 
-        // painter order: topology floor/blocks first, then robots on top.
+        // painter order: pathable floor cells, then topology floor/blocks, then
+        // robots on top.
         let next = 1;
-        for (const t of [...topologyTiles, ...robotTiles]) {
+        for (const t of [...pathableTiles, ...topologyTiles, ...robotTiles]) {
             this.writeInstance(data, next, t.cx, t.cy, t.hx, t.hy, t.color);
             next += 1;
         }

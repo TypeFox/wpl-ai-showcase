@@ -155,6 +155,19 @@ const DROPOFF_RGBA: Rgba = [0.5, 0.35, 0.2, 1];
 /** Fill color for an impassable storage container block. */
 const STORAGE_RGBA: Rgba = [0.34, 0.36, 0.44, 1];
 
+/**
+ * Fill color for a pathable (walkable) floor cell. Sits just barely above the
+ * grid-footprint backing ([0.16, 0.18, 0.24]) so each cell reads as a distinct
+ * unit without competing with the topology markings or robots drawn over it.
+ */
+const PATHABLE_RGBA: Rgba = [0.2, 0.22, 0.29, 1];
+/**
+ * Fraction of a cell a pathable diamond fills. Leaving a thin margin exposes the
+ * darker footprint between tiles, so the walkable lattice reads as separated
+ * units — enough to trace routes, subtle enough not to dominate the scene.
+ */
+const PATHABLE_INSET = 0.9;
+
 /** The topology inputs {@link buildTopologyTiles} projects into scene tiles. */
 export interface Topology {
     readonly inputSlot: GridCell;
@@ -188,6 +201,59 @@ export function batteryFillRgba(battery: number): Rgba {
         return [0.95, 0.78, 0.3, 1];
     }
     return [0.92, 0.35, 0.3, 1];
+}
+
+/**
+ * Grid dimensions for {@link buildPathableTiles} (mirrors the wire `GridDims`,
+ * kept local so this module stays DOM- and protocol-free).
+ */
+export interface PathableGrid {
+    readonly width: number;
+    readonly height: number;
+}
+
+/**
+ * Project every pathable (walkable) grid cell into a subtle, distinct floor
+ * diamond. A cell is pathable when no storage container occupies it — storage
+ * blocks are the impassable obstacles A* routes around, so every other cell is
+ * traversable, including the input/dropoff/charger markings drawn on top. Each
+ * diamond is inset ({@link PATHABLE_INSET}) so the darker footprint shows
+ * through as thin gaps, letting an observer read the set of routes as separated
+ * units. Drawn before the topology markings so those stay legible on top. Pure
+ * so the geometry is unit-testable without a canvas.
+ *
+ * @param grid the grid dimensions
+ * @param storage the storage containers (the impassable cells to exclude)
+ * @param tile the half-width of a tile in screen units (same as {@link projectIso})
+ * @returns one subtle floor diamond per pathable cell
+ */
+export function buildPathableTiles(
+    grid: PathableGrid,
+    storage: readonly { readonly x: number; readonly y: number }[],
+    tile: number,
+): SceneTile[] {
+    const blocked = new Set<string>();
+    for (const cell of storage) {
+        blocked.add(`${cell.x},${cell.y}`);
+    }
+
+    const tiles: SceneTile[] = [];
+    for (let y = 0; y < grid.height; y++) {
+        for (let x = 0; x < grid.width; x++) {
+            if (blocked.has(`${x},${y}`)) {
+                continue;
+            }
+            const p = projectIso(x, y, tile);
+            tiles.push({
+                cx: p.sx,
+                cy: p.sy,
+                hx: tile * PATHABLE_INSET,
+                hy: (tile / 2) * PATHABLE_INSET,
+                color: PATHABLE_RGBA,
+            });
+        }
+    }
+    return tiles;
 }
 
 /**
