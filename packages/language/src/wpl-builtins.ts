@@ -234,14 +234,33 @@ fn pickupIncomingDelivery(): Void
 fn hasIncomingDelivery(): Bool
 
 /**
- * The nearest free storage point we can drop an item off at.
+ * The nearest free storage point we can drop an item off at. Non-reserving, so
+ * the cell it returns can shift between ticks as other robots fill or drain
+ * storage — fine for a one-shot query, but a robot that walks toward it over
+ * several ticks may see its target move. For a stable target, reserve one with
+ * \`reserveStorageSlot()\` instead.
  * @returns the nearest open storage slot, or none if storage is full
  */
 fn nearestFreeStorageSlot(): Maybe<Target>
 
 /**
+ * Reserves a storage slot for this robot and returns its cell, holding the SAME
+ * slot stably across the whole approach so the target never shifts mid-walk —
+ * the put-away counterpart to \`reserveCharger()\`. Reserved capacity counts as
+ * full for every other robot, so two robots never commit to the same last slot.
+ * Idempotent: while we hold a reservation this returns its cell every tick;
+ * \`storeTo()\` consumes the reservation on drop-off, and giving up (park / going
+ * idle) releases it. Prefer this over \`nearestFreeStorageSlot()\` when pathing to
+ * store, so contending robots do not thrash the target out from under us.
+ * @returns the reserved storage slot's cell, or none if storage is full
+ */
+fn reserveStorageSlot(): Maybe<Target>
+
+/**
  * Stores the item we're carrying at the given storage target, pathing there
- * first and dropping the item off on arrival.
+ * first and dropping the item off on arrival. If we hold a reservation from
+ * \`reserveStorageSlot()\`, the item lands in that reserved slot and the
+ * reservation is released.
  * @param t the storage target to store the item at
  */
 fn storeTo(t: Target): Void

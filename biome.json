@@ -9,7 +9,8 @@
             "!**/coverage/**",
             "!**/generated/**",
             "!.sandcastle/**",
-            "!.beads/**"
+            "!.beads/**",
+            "!packages/language/syntaxes/wpl.tmLanguage.json"
         ]
     },
     "formatter": {

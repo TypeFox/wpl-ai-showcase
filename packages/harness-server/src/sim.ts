@@ -285,6 +285,13 @@ interface Container {
     y: number;
     items: ItemColor[];
     capacity: number;
+    /**
+     * Robot ids that have reserved a slot here via `reserveStorageSlot()` but not
+     * yet dropped their item off. Reserved capacity counts against room exactly
+     * like stored items, so two robots never commit to the last free slot — the
+     * put-away analogue of a charger's `occupiedBy`.
+     */
+    reservedBy: number[];
 }
 
 /** A pending order, tracked internally. */
@@ -337,6 +344,13 @@ interface Robot {
     inboundId: number | undefined;
     /** The charger this robot is heading to or occupying, if any. */
     chargerId: number | undefined;
+    /**
+     * The container this robot has reserved a storage slot in via
+     * `reserveStorageSlot()`, held stably across the whole approach until it
+     * stores (or the reservation is released). The put-away analogue of
+     * `chargerId`.
+     */
+    storageId: number | undefined;
     /** The current navigation goal cell, if the robot is moving. */
     goal: Cell | undefined;
     /** The cached path (excluding the current cell), consumed one cell per tick. */
@@ -497,6 +511,7 @@ export class GridSim {
                 orderId: undefined,
                 inboundId: undefined,
                 chargerId: undefined,
+                storageId: undefined,
                 goal: undefined,
                 path: [],
                 pathAge: 0,
@@ -784,6 +799,8 @@ export class GridSim {
                 );
             case "nearestFreeStorageSlot":
                 return this.storageSlotHandle();
+            case "reserveStorageSlot":
+                return this.reserveStorageSlot(robot);
             case "storeTo":
                 this.actStoreTo(robot, targetArg(args[0]));
                 return undefined;
@@ -1046,9 +1063,12 @@ export class GridSim {
         if (!this.moveToward(robot, cell)) {
             return;
         }
-        if (this.storeItem(robot.carrying)) {
+        if (this.storeItem(robot)) {
             this.putAway += 1;
         }
+        // storing consumes any slot the robot had reserved; free it either way so
+        // a store that fell through (all full) never leaks the reservation.
+        this.releaseStorageSlot(robot);
         robot.carrying = undefined;
         this.goIdle(robot);
     }
@@ -1241,6 +1261,84 @@ export class GridSim {
             return Maybe.none();
         }
         return Maybe.some(targetHandle(room.x, room.y));
+    }
+
+    /**
+     * Action + query in one: reserve a storage slot for this robot and return its
+     * cell, holding the same slot stably across the whole approach. The put-away
+     * analogue of `reserveCharger()` (paired with `nearestFreeStorageSlot()`'s
+     * instability the way `reserveCharger` is to `nearestFreeCharger`).
+     *
+     * Idempotent: if the robot already holds a reservation whose container still
+     * has room for it, that same cell comes back every tick — so a robot mid-walk
+     * never sees its target shift because another robot filled or drained a
+     * different container. Only when the robot holds no (valid) reservation does
+     * it claim a fresh free slot, decrementing that container's free count so no
+     * other robot can commit to the same last slot.
+     *
+     * @param robot the acting robot
+     * @returns the reserved storage cell, or none if every container is full
+     *   (all slots stored or already reserved)
+     */
+    private reserveStorageSlot(robot: Robot): WplMaybe {
+        const held = this.reservedContainerOf(robot);
+        if (held !== undefined) {
+            return Maybe.some(targetHandle(held.x, held.y));
+        }
+        // stale robot-side id (e.g. its container filled around it): drop it and
+        // reserve afresh below.
+        robot.storageId = undefined;
+        const container = this.findRoom();
+        if (container === undefined) {
+            return Maybe.none();
+        }
+        container.reservedBy.push(robot.id);
+        robot.storageId = container.id;
+        return Maybe.some(targetHandle(container.x, container.y));
+    }
+
+    /**
+     * The container this robot currently holds a valid storage reservation in, or
+     * undefined. A reservation is valid only while both the robot-side id and the
+     * container-side `reservedBy` entry agree, so a reservation cleared on one
+     * side (release/store) is never mistaken for live.
+     *
+     * @param robot the querying robot
+     * @returns the reserved container, or undefined if none is held
+     */
+    private reservedContainerOf(robot: Robot): Container | undefined {
+        if (robot.storageId === undefined) {
+            return undefined;
+        }
+        for (const container of this.containers) {
+            if (
+                container.id === robot.storageId &&
+                container.reservedBy.includes(robot.id)
+            ) {
+                return container;
+            }
+        }
+        return undefined;
+    }
+
+    /**
+     * Release the storage-slot reservation a robot holds, if any, clearing both
+     * the robot-side id and the container-side `reservedBy` entry so the slot
+     * returns to the pool. Idempotent. Mirrors {@link releaseCharger}.
+     *
+     * @param robot the robot to release the reservation for
+     */
+    private releaseStorageSlot(robot: Robot): void {
+        if (robot.storageId === undefined) {
+            return;
+        }
+        for (const container of this.containers) {
+            const idx = container.reservedBy.indexOf(robot.id);
+            if (idx >= 0) {
+                container.reservedBy.splice(idx, 1);
+            }
+        }
+        robot.storageId = undefined;
     }
 
     /**
@@ -1518,10 +1616,15 @@ export class GridSim {
         return this.inbound.splice(idx, 1)[0];
     }
 
-    /** @returns the first container with free capacity, if any. */
+    /**
+     * @returns the first container with free capacity, if any. Reserved slots
+     *   count against capacity exactly like stored items, so a container every
+     *   free slot of which is already spoken-for by a `reserveStorageSlot()`
+     *   holder is treated as full here.
+     */
     private findRoom(): Container | undefined {
         for (const container of this.containers) {
-            if (container.items.length < container.capacity) {
+            if (this.freeSlots(container) > 0) {
                 return container;
             }
         }
@@ -1529,18 +1632,46 @@ export class GridSim {
     }
 
     /**
-     * Store one item of the given color in the first container with room,
-     * enforcing finite capacity.
+     * Free slots in a container: capacity minus items already stored minus slots
+     * currently reserved by robots mid-put-away. The single source of truth for
+     * "is there room?" so reservations and stores never oversubscribe capacity.
      *
-     * @param color the color to store
-     * @returns true if it was stored, false if every container was full
+     * @param container the container to measure
+     * @returns the number of unstored, unreserved slots (>= 0)
      */
-    private storeItem(color: ItemColor): boolean {
-        const container = this.findRoom();
-        if (container === undefined) {
+    private freeSlots(container: Container): number {
+        return (
+            container.capacity -
+            container.items.length -
+            container.reservedBy.length
+        );
+    }
+
+    /**
+     * Store the robot's carried item, preferring the container it reserved a slot
+     * in (so the item lands exactly where it committed) and falling back to the
+     * first container with room otherwise. Enforces finite capacity.
+     *
+     * The reserved-container preference is not just cosmetic: reserved slots count
+     * against `freeSlots`, so a container the robot itself filled by reservation
+     * would look "full" to {@link findRoom} — without preferring its own
+     * reservation a robot could fail to store into the very slot it holds.
+     *
+     * @param robot the robot storing its carried item
+     * @returns true if it was stored, false if no container had room
+     */
+    private storeItem(robot: Robot): boolean {
+        if (robot.carrying === undefined) {
             return false;
         }
-        container.items.push(color);
+        const container = this.reservedContainerOf(robot) ?? this.findRoom();
+        if (
+            container === undefined ||
+            container.items.length >= container.capacity
+        ) {
+            return false;
+        }
+        container.items.push(robot.carrying);
         return true;
     }
 
@@ -1647,6 +1778,9 @@ export class GridSim {
             item.claimedBy = undefined;
         }
         robot.inboundId = undefined;
+        // a storage-slot reservation is a pending put-away claim too: free it so
+        // a robot that gives up on storing (parks / goes idle) does not pin a slot.
+        this.releaseStorageSlot(robot);
     }
 
     /** Free the charger a robot reserved/occupied, if any. */
@@ -1682,6 +1816,7 @@ export class GridSim {
             item.claimedBy = undefined;
         }
         this.releaseCharger(robot);
+        this.releaseStorageSlot(robot);
         robot.carrying = undefined;
         robot.orderId = undefined;
         robot.inboundId = undefined;
@@ -1732,6 +1867,7 @@ export class GridSim {
                     y,
                     items: [],
                     capacity: this.storageCapacity,
+                    reservedBy: [],
                 });
                 this.blocked.add(cellKey(x, y));
                 id += 1;

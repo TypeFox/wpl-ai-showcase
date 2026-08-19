@@ -44,7 +44,7 @@ rule "seek charger when low" when currentCharge() < 0.3 {
 // ahead of the fulfillment rules below. When there is no put-away work these
 // yield and fall through, so stockers still help fulfill rather than idling.
 rule "stocker store carried item" when (robotId() == 0 or robotId() == 1) and isCarrying() {
-    match nearestFreeStorageSlot() {
+    match reserveStorageSlot() {
         none => { done }
         value(s: Target) => { storeTo(s) }
     }
@@ -84,9 +84,12 @@ rule "claim order" when !hasOrder() {
     }
 }
 
-// put-away, carrying a stored item: drop it into a free storage slot.
+// put-away, carrying a stored item: reserve a storage slot and drop it there.
+// reserveStorageSlot() holds the same slot across the walk, so the target does
+// not shift as other robots fill or drain storage mid-flight, and no two robots
+// contend for the last free slot.
 rule "store carried item" when isCarrying() {
-    match nearestFreeStorageSlot() {
+    match reserveStorageSlot() {
         none => { done }
         value(s: Target) => { storeTo(s) }
     }
