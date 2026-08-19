@@ -98,6 +98,22 @@ const DONE = new DoneSignal();
 type Env = Record<string, WplValue>;
 
 /**
+ * Which rule owned a tick's evaluation, as reported by {@link runPolicy}. A
+ * matched rule reports its (0-based) index and `description`; the mandatory
+ * `default` floor reports `kind: "default"`; an early `done` before any rule's
+ * body committed reports `kind: "none"`. The sim carries this on each robot so
+ * the debug overlay can show the rule currently steering that robot (ADR-0024).
+ */
+export type PolicyDecision =
+    | {
+          readonly kind: "rule";
+          readonly index: number;
+          readonly description: string;
+      }
+    | { readonly kind: "default" }
+    | { readonly kind: "none" };
+
+/**
  * Run a compiled policy for one robot for one tick. Tries each rule's guard in
  * file order; the first true guard's body executes. `yield` falls through to the
  * next rule; `done` (or a body that runs to completion after acting) ends the
@@ -106,19 +122,33 @@ type Env = Record<string, WplValue>;
  *
  * @param policy the compiled strategy artifact
  * @param ctx the robot's context (the sim's binding of the builtins)
+ * @returns which rule owned this tick (for the debug overlay); `none` when a
+ * `done` short-circuited evaluation before any rule body ran to completion
  */
-export function runPolicy(policy: IrPolicy, ctx: RobotContext): void {
+export function runPolicy(policy: IrPolicy, ctx: RobotContext): PolicyDecision {
+    // the rule whose body was most recently entered, so a `done` thrown from
+    // deep inside a body still attributes the tick to that rule rather than
+    // losing it as the signal unwinds past the loop.
+    let entered:
+        | { readonly index: number; readonly description: string }
+        | undefined;
     try {
-        for (const rule of policy.rules) {
+        for (let index = 0; index < policy.rules.length; index++) {
+            const rule = policy.rules[index]!;
             const guard = evalExpr(rule.guard, ctx, emptyEnv());
             if (!asBool(guard, "rule guard")) {
                 continue;
             }
+            entered = { index, description: rule.description };
             try {
                 execStmts(rule.body, ctx, emptyEnv());
                 // body ran to completion without yielding: this rule owned the
                 // tick (it may have acted or deliberately done nothing).
-                return;
+                return {
+                    kind: "rule",
+                    index,
+                    description: rule.description,
+                };
             } catch (signal) {
                 if (signal instanceof YieldSignal) {
                     // fall through to the next rule in file order.
@@ -129,10 +159,18 @@ export function runPolicy(policy: IrPolicy, ctx: RobotContext): void {
         }
         // no rule guard matched (or all matched rules yielded): the floor runs.
         execStmts(policy.default.body, ctx, emptyEnv());
+        return { kind: "default" };
     } catch (signal) {
         if (signal instanceof DoneSignal) {
-            // early exit: evaluation stops for this tick.
-            return;
+            // early exit via `done`. Attribute the tick to the rule whose body
+            // fired it; a `done` from the floor (no rule entered) has no owner.
+            return entered !== undefined
+                ? {
+                      kind: "rule",
+                      index: entered.index,
+                      description: entered.description,
+                  }
+                : { kind: "none" };
         }
         throw signal;
     }

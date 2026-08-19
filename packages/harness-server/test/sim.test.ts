@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
+import { PolicyCompiler } from "../src/apply.js";
 import { DEFAULT_GRID_SIZE, GridSim, ROBOT_COUNT } from "../src/sim.js";
+
+/** Compile a WPL policy string to a strategy, throwing on any diagnostic. */
+async function compileStrategy(src: string) {
+    const result = await new PolicyCompiler().apply(src);
+    if (!result.ok) {
+        throw new Error("policy failed to compile");
+    }
+    return result.strategy;
+}
 
 describe("GridSim initial state", () => {
     it("places the configured number of robots inside the grid bounds", () => {
@@ -159,5 +169,45 @@ describe("GridSim scenario dials", () => {
         // carry capacity is a presenter dial; it must be accepted and not throw.
         const sim = new GridSim({ carryCapacity: 3 });
         expect(sim.snapshot().robots).toHaveLength(ROBOT_COUNT);
+    });
+});
+
+describe("GridSim current-rule reporting (debug overlay)", () => {
+    it("omits currentRule before a robot has evaluated a strategy", () => {
+        const sim = new GridSim({ width: 16, height: 16, robotCount: 4 });
+        // no strategy installed and no tick yet: no rule to report.
+        for (const robot of sim.snapshot().robots) {
+            expect(robot.currentRule).toBeUndefined();
+        }
+    });
+
+    it("reports the owning rule label on each living robot after a tick", async () => {
+        const sim = new GridSim({ width: 16, height: 16, robotCount: 4 });
+        // a trivial always-park strategy: every living robot lands on default.
+        sim.setStrategy(await compileStrategy(`default { park() }`));
+        sim.step();
+        for (const robot of sim.snapshot().robots) {
+            if (robot.activity !== "dead") {
+                expect(robot.currentRule).toBe("default");
+            }
+        }
+    });
+
+    it("reports a named rule with its description when its guard owns the tick", async () => {
+        const sim = new GridSim({ width: 16, height: 16, robotCount: 4 });
+        sim.setStrategy(
+            await compileStrategy(`
+                rule "always park" when true { park() }
+                default { park() }
+            `),
+        );
+        sim.step();
+        const living = sim
+            .snapshot()
+            .robots.filter((r) => r.activity !== "dead");
+        expect(living.length).toBeGreaterThan(0);
+        for (const robot of living) {
+            expect(robot.currentRule).toBe('rule "always park"');
+        }
     });
 });

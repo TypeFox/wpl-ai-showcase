@@ -5,9 +5,11 @@ import {
     buildPathableTiles,
     buildRobotTiles,
     buildTopologyTiles,
+    computeSceneTransform,
     interpolateRobots,
     itemColorRgba,
     projectIso,
+    projectRobotLabels,
     type RobotFrame,
     type RobotView,
 } from "../src/renderer/src/sim/simRender";
@@ -450,5 +452,60 @@ describe("buildRobotTiles", () => {
         const fullFill = full[full.length - 1];
         const halfFill = half[half.length - 1];
         expect(halfFill?.hx).toBeCloseTo((fullFill?.hx ?? 0) / 2);
+    });
+});
+
+describe("computeSceneTransform", () => {
+    test("centers the grid: the grid center projects to the canvas middle", () => {
+        const grid = { width: 8, height: 6 };
+        const t = computeSceneTransform(grid, 800, 600);
+        const center = projectIso(grid.width / 2, grid.height / 2, t.tile);
+        // the center cell, once offset, lands at the canvas midpoint.
+        expect(center.sx + t.offsetX).toBeCloseTo(400);
+        expect(center.sy + t.offsetY).toBeCloseTo(300);
+    });
+
+    test("tile size fits the whole iso width into 90% of the canvas", () => {
+        const grid = { width: 10, height: 10 };
+        const t = computeSceneTransform(grid, 1000, 800);
+        // floor((width * 0.9) / (w + h)) = floor(900 / 20) = 45.
+        expect(t.tile).toBe(45);
+    });
+
+    test("degenerate zero-size grid does not divide by zero", () => {
+        const t = computeSceneTransform({ width: 0, height: 0 }, 400, 400);
+        expect(Number.isFinite(t.tile)).toBe(true);
+        expect(t.tile).toBeGreaterThanOrEqual(2);
+    });
+});
+
+describe("projectRobotLabels", () => {
+    const transform = { tile: 20, offsetX: 100, offsetY: 50 };
+
+    test("anchors a label above each robot with a rule", () => {
+        const frames: RobotFrame[] = [{ id: 0, x: 2, y: 3 }];
+        const rules = new Map<number, string | undefined>([[0, 'rule "go"']]);
+        const points = projectRobotLabels(frames, rules, transform);
+        expect(points).toHaveLength(1);
+        const p = projectIso(2, 3, transform.tile);
+        expect(points[0]?.sx).toBeCloseTo(p.sx + transform.offsetX);
+        // anchor lifts 0.9 tiles above the projected body.
+        expect(points[0]?.sy).toBeCloseTo(
+            p.sy + transform.offsetY - transform.tile * 0.9,
+        );
+        expect(points[0]?.rule).toBe('rule "go"');
+    });
+
+    test("skips robots with no rule label", () => {
+        const frames: RobotFrame[] = [
+            { id: 0, x: 0, y: 0 },
+            { id: 1, x: 1, y: 1 },
+        ];
+        const rules = new Map<number, string | undefined>([
+            [0, "default"],
+            [1, undefined],
+        ]);
+        const points = projectRobotLabels(frames, rules, transform);
+        expect(points.map((p) => p.id)).toEqual([0]);
     });
 });

@@ -277,6 +277,14 @@ export interface RobotState {
     readonly carrying?: string;
     /** Battery charge in [0, 100]; 0 means the robot is dead. */
     readonly battery: number;
+    /**
+     * A human-readable label for the policy rule that owned this robot's most
+     * recent tick — e.g. `rule "charge when low"` or `default`. Consumed by the
+     * debug overlay (toggled with the speed controls) so a presenter can see
+     * which rule is steering each bot. Absent before the robot has evaluated a
+     * strategy.
+     */
+    readonly currentRule?: string;
 }
 
 /** A storage container placed on the grid, holding a finite list of items. */

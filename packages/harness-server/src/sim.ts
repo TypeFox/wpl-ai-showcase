@@ -37,6 +37,7 @@
 import type { IrPolicy } from "wpl-language";
 import {
     Maybe,
+    type PolicyDecision,
     runPolicy,
     type RobotContext,
     type WplHandle,
@@ -154,6 +155,13 @@ interface RobotState {
     readonly carrying?: ItemColor;
     /** Battery charge in [0, {@link MAX_BATTERY}]; 0 means dead. */
     readonly battery: number;
+    /**
+     * A human-readable label for the policy rule that owned this robot's most
+     * recent tick, for the debug overlay (e.g. `rule "charge when low"`,
+     * `default`). Absent before the robot has evaluated (no strategy yet, or
+     * dead on arrival).
+     */
+    readonly currentRule?: string;
 }
 
 /** A storage container placed on the grid, holding a finite list of items. */
@@ -342,6 +350,12 @@ interface Robot {
     path: Cell[];
     /** Age in ticks of the cached path, for `recomputePathAfterTicks`. */
     pathAge: number;
+    /**
+     * A human-readable label for the policy rule that owned this robot's most
+     * recent tick (debug overlay). Set each tick a living robot evaluates a
+     * strategy; left undefined until then.
+     */
+    currentRule: string | undefined;
 }
 
 /**
@@ -493,6 +507,7 @@ export class GridSim {
                 goal: undefined,
                 path: [],
                 pathAge: 0,
+                currentRule: undefined,
             });
         }
     }
@@ -541,6 +556,9 @@ export class GridSim {
                 activity: r.activity,
                 battery: r.battery,
                 ...(r.carrying === undefined ? {} : { carrying: r.carrying }),
+                ...(r.currentRule === undefined
+                    ? {}
+                    : { currentRule: r.currentRule }),
             })),
             inputSlot: this.inputSlot,
             dropoff: this.dropoff.map((c) => ({ x: c.x, y: c.y })),
@@ -629,8 +647,10 @@ export class GridSim {
             return;
         }
 
-        // the policy decides this robot's single action for the tick.
-        runPolicy(this.strategy, this.contextFor(robot));
+        // the policy decides this robot's single action for the tick; record
+        // which rule owned it for the debug overlay.
+        const decision = runPolicy(this.strategy, this.contextFor(robot));
+        robot.currentRule = describeDecision(decision);
     }
 
     /**
@@ -1788,6 +1808,25 @@ function reconstruct(
         current = cameFrom.get(cellKey(current.x, current.y));
     }
     return path;
+}
+
+/**
+ * Format the rule that owned a robot's tick into the short label the debug
+ * overlay shows: `rule "<description>"` for a matched rule, `default` for the
+ * floor, and `—` when a `done` short-circuited before any rule body ran.
+ *
+ * @param decision the owning-rule report from {@link runPolicy}
+ * @returns the display label for {@link RobotState.currentRule}
+ */
+function describeDecision(decision: PolicyDecision): string {
+    switch (decision.kind) {
+        case "rule":
+            return `rule "${decision.description}"`;
+        case "default":
+            return "default";
+        case "none":
+            return "—";
+    }
 }
 
 /** @returns a stable string key for a grid cell. */

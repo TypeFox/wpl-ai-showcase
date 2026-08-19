@@ -9,6 +9,7 @@ import {
     buildPathableTiles,
     buildRobotTiles,
     buildTopologyTiles,
+    computeSceneTransform,
     projectIso,
     type RobotView,
     type Topology,
@@ -175,11 +176,10 @@ export class WebGpuSimRenderer {
         const width = canvas.width;
         const height = canvas.height;
 
-        // fit the isometric diamond of the whole grid into the canvas.
-        const isoWidth = grid.width + grid.height || 1;
-        const tile = Math.max(2, Math.floor((width * 0.9) / isoWidth));
-        // center: grid center cell projected to screen, then shifted to canvas mid.
-        const center = projectIso(grid.width / 2, grid.height / 2, tile);
+        // fit + center the whole isometric grid in the canvas (shared with the
+        // debug label overlay so HTML labels track the drawn robots).
+        const transform = computeSceneTransform(grid, width, height);
+        const tile = transform.tile;
 
         const instances = this.buildInstances(robots, grid, tile, topology);
         this.uploadInstances(instances.data);
@@ -190,8 +190,8 @@ export class WebGpuSimRenderer {
             new Float32Array([
                 width,
                 height,
-                width / 2 - center.sx,
-                height / 2 - center.sy,
+                transform.offsetX,
+                transform.offsetY,
             ]),
         );
 

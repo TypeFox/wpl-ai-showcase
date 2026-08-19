@@ -148,6 +148,97 @@ export function projectIso(gx: number, gy: number, tile: number): ScreenPoint {
     };
 }
 
+/**
+ * The screen placement of the scene: the tile half-width and the pixel offset
+ * that centers the isometric grid in the canvas. Both the WebGPU draw path and
+ * the debug label overlay derive positions from this single transform so they
+ * stay pixel-aligned. Coordinates are in the same pixel space as the canvas
+ * backing store the transform was computed for.
+ */
+export interface SceneTransform {
+    /** Tile half-width in pixels (same units as {@link projectIso}). */
+    readonly tile: number;
+    /** Pixel offset added to every projected point to center the grid. */
+    readonly offsetX: number;
+    readonly offsetY: number;
+}
+
+/** Grid dimensions needed to place the scene (mirrors the wire `GridDims`). */
+interface SceneGrid {
+    readonly width: number;
+    readonly height: number;
+}
+
+/**
+ * Compute the scene transform that fits the whole isometric grid into a canvas
+ * of the given pixel size and centers it. This is the single source of the
+ * tile-size + centering math the renderer uses, so the debug overlay can place
+ * HTML labels exactly over the robots the renderer draws.
+ *
+ * @param grid the grid dimensions
+ * @param width the target canvas width in pixels
+ * @param height the target canvas height in pixels
+ * @returns the tile half-width and centering offset for that canvas
+ */
+export function computeSceneTransform(
+    grid: SceneGrid,
+    width: number,
+    height: number,
+): SceneTransform {
+    const isoWidth = grid.width + grid.height || 1;
+    const tile = Math.max(2, Math.floor((width * 0.9) / isoWidth));
+    const center = projectIso(grid.width / 2, grid.height / 2, tile);
+    return {
+        tile,
+        offsetX: width / 2 - center.sx,
+        offsetY: height / 2 - center.sy,
+    };
+}
+
+/** A robot's screen-space label anchor (debug overlay). */
+export interface RobotLabelPoint {
+    readonly id: number;
+    /** Pixel x/y of the anchor above the robot, in the transform's pixel space. */
+    readonly sx: number;
+    readonly sy: number;
+    /** The rule label to show, verbatim from the wire snapshot. */
+    readonly rule: string;
+}
+
+/**
+ * Project each robot to the screen point where its debug rule-label should be
+ * anchored (just above the body), reusing the scene transform so labels track
+ * the drawn robots exactly. Robots without a `rule` are skipped. Pure, so the
+ * overlay placement is unit-testable without a DOM.
+ *
+ * @param robots the interpolated robot views (only `id`/`x`/`y` are used here)
+ * @param rulesById the current rule label per robot id (undefined entries skip)
+ * @param transform the scene transform the canvas was drawn with
+ * @returns one anchor per robot that has a rule label
+ */
+export function projectRobotLabels(
+    robots: readonly RobotFrame[],
+    rulesById: ReadonlyMap<number, string | undefined>,
+    transform: SceneTransform,
+): RobotLabelPoint[] {
+    const points: RobotLabelPoint[] = [];
+    for (const robot of robots) {
+        const rule = rulesById.get(robot.id);
+        if (rule === undefined) {
+            continue;
+        }
+        const p = projectIso(robot.x, robot.y, transform.tile);
+        points.push({
+            id: robot.id,
+            sx: p.sx + transform.offsetX,
+            // lift the label above the body + battery bar (~0.9 tiles up).
+            sy: p.sy + transform.offsetY - transform.tile * 0.9,
+            rule,
+        });
+    }
+    return points;
+}
+
 /** Floor-marking color for the fixed input/pickup slot (top of the grid). */
 const INPUT_SLOT_RGBA: Rgba = [0.25, 0.55, 0.45, 1];
 /** Floor-marking color for the fixed dropoff zone band (bottom of the grid). */

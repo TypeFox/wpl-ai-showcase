@@ -219,6 +219,56 @@ body {
     cursor: default;
 }
 
+/* debug flag to overlay each bot's current policy rule, inline with the speed
+   control. Toggled at will; independent of the running/locked state. */
+.sim-debug-toggle {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text, #e6e6e6);
+    background: rgba(20, 22, 26, 0.85);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    backdrop-filter: blur(6px);
+    cursor: pointer;
+}
+
+.sim-debug-checkbox {
+    cursor: pointer;
+}
+
+.sim-debug-label {
+    color: var(--muted);
+}
+
+/* the per-bot rule-label overlay: a non-interactive layer over the canvas whose
+   labels are positioned imperatively from the render loop (in CSS pixels). */
+.sim-rule-labels {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    overflow: hidden;
+}
+
+.sim-rule-label {
+    position: absolute;
+    /* anchor point sits above the bot; center the label on it. */
+    transform: translate(-50%, -100%);
+    padding: 1px 6px;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.4;
+    white-space: nowrap;
+    color: var(--text, #e6e6e6);
+    background: rgba(10, 12, 16, 0.82);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    backdrop-filter: blur(4px);
+}
+
 /* presenter-only scenario dials + reseed (ADR-0011), bottom-left over the sim. */
 .presenter-controls {
     position: absolute;

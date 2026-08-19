@@ -1,8 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import type { SimRun } from "../sim/useSimRun";
-import { interpolateRobots, type RobotView } from "../sim/simRender";
+import {
+    computeSceneTransform,
+    interpolateRobots,
+    projectRobotLabels,
+    type RobotView,
+} from "../sim/simRender";
 import { WebGpuSimRenderer } from "../sim/webgpuRenderer";
 import { PresenterControls } from "./PresenterControls";
+import type { GridDims, RobotState } from "wpl-harness-server/protocol";
 
 // the 3D simulation view: a WebGPU isometric render of the quantized grid and
 // the robots (ADR-0007). The discrete tick snapshots arrive over the harness
@@ -45,7 +51,11 @@ const SPEED_PRESETS: readonly {
  */
 export function SimView({ simRun }: { simRun: SimRun }): React.JSX.Element {
     const canvasRef = useRef<HTMLCanvasElement>(null);
+    const labelsRef = useRef<HTMLDivElement>(null);
     const [status, setStatus] = useState<GpuStatus>("initializing");
+    // debug flag (toggled with the speed controls): overlay each running bot's
+    // currently-owning policy rule so a presenter can read its state at a glance.
+    const [showRules, setShowRules] = useState(false);
     const {
         connection,
         running,
@@ -70,6 +80,11 @@ export function SimView({ simRun }: { simRun: SimRun }): React.JSX.Element {
     // without re-subscribing the rAF callback on every tick.
     const windowRef = useRef(tickWindow);
     windowRef.current = tickWindow;
+
+    // mirror the debug flag into a ref so the (never-resubscribed) rAF loop can
+    // read the live value without tearing down and rebuilding the renderer.
+    const showRulesRef = useRef(showRules);
+    showRulesRef.current = showRules;
 
     useEffect(() => {
         const canvas = canvasRef.current;
@@ -152,6 +167,17 @@ export function SimView({ simRun }: { simRun: SimRun }): React.JSX.Element {
                             inbound: state.inbound,
                             orders: state.orders,
                         });
+                        // debug overlay: place a rule label over each bot,
+                        // reusing the renderer's scene transform so the HTML
+                        // labels track the drawn robots exactly.
+                        updateRuleLabels(
+                            labelsRef.current,
+                            showRulesRef.current,
+                            robots,
+                            state.robots,
+                            state.grid,
+                            target,
+                        );
                     }
                     frame = requestAnimationFrame(loop);
                 };
@@ -177,6 +203,12 @@ export function SimView({ simRun }: { simRun: SimRun }): React.JSX.Element {
                 ref={canvasRef}
                 className="sim-canvas"
                 data-testid="sim-canvas"
+            />
+            <div
+                ref={labelsRef}
+                className="sim-rule-labels"
+                data-testid="sim-rule-labels"
+                aria-hidden="true"
             />
             <div
                 className="sim-controls"
@@ -237,6 +269,19 @@ export function SimView({ simRun }: { simRun: SimRun }): React.JSX.Element {
                         ))}
                     </select>
                 </label>
+                <label
+                    className="sim-debug-toggle"
+                    data-testid="sim-debug-toggle"
+                >
+                    <input
+                        type="checkbox"
+                        className="sim-debug-checkbox"
+                        data-testid="sim-debug-checkbox"
+                        checked={showRules}
+                        onChange={(e) => setShowRules(e.target.checked)}
+                    />
+                    <span className="sim-debug-label">Show rules</span>
+                </label>
             </div>
             {applyError !== null && applyError.length > 0 ? (
                 <p
@@ -262,6 +307,88 @@ export function SimView({ simRun }: { simRun: SimRun }): React.JSX.Element {
             </div>
         </div>
     );
+}
+
+/**
+ * Reconcile the debug rule-label overlay against the current frame. When the
+ * debug flag is off (or the container is missing) all labels are cleared.
+ * Otherwise one absolutely-positioned label per living robot with a known rule
+ * is placed over its interpolated body, reusing the renderer's scene transform
+ * so labels track the drawn robots. Positions are converted from canvas backing
+ * pixels to CSS pixels (dividing by DPR) since the overlay lays out in CSS px.
+ *
+ * The overlay is updated imperatively from the animation loop — not via React
+ * state — so per-frame interpolation does not re-render the component tree.
+ *
+ * @param container the overlay element, or null before mount
+ * @param show whether the debug flag is on
+ * @param positions the interpolated robot frames (screen position source)
+ * @param states the discrete robot states (rule label + activity source)
+ * @param grid the grid dimensions the scene transform is fit to
+ * @param canvas the sim canvas (backing size + client size drive the DPR scale)
+ */
+function updateRuleLabels(
+    container: HTMLDivElement | null,
+    show: boolean,
+    positions: readonly RobotView[],
+    states: readonly RobotState[],
+    grid: GridDims,
+    canvas: HTMLCanvasElement,
+): void {
+    if (container === null) {
+        return;
+    }
+    if (!show) {
+        if (container.childElementCount > 0) {
+            container.replaceChildren();
+        }
+        return;
+    }
+
+    // rule label per living robot; dead robots and robots without a decision
+    // yet are skipped so the overlay only shows actively-steered bots.
+    const rulesById = new Map<number, string | undefined>();
+    for (const robot of states) {
+        if (robot.activity !== "dead" && robot.currentRule !== undefined) {
+            rulesById.set(robot.id, robot.currentRule);
+        }
+    }
+
+    // the transform is computed in backing pixels; convert to CSS pixels using
+    // the ratio of backing to client width so labels sit over the CSS-laid-out
+    // canvas regardless of devicePixelRatio.
+    const transform = computeSceneTransform(grid, canvas.width, canvas.height);
+    const scaleX = canvas.clientWidth / (canvas.width || 1);
+    const scaleY = canvas.clientHeight / (canvas.height || 1);
+    const points = projectRobotLabels(positions, rulesById, transform);
+
+    // reconcile label nodes keyed by robot id: reuse existing nodes, add
+    // missing ones, and drop nodes for robots no longer labeled.
+    const seen = new Set<number>();
+    for (const point of points) {
+        seen.add(point.id);
+        const key = String(point.id);
+        let node = container.querySelector<HTMLDivElement>(
+            `[data-robot="${key}"]`,
+        );
+        if (node === null) {
+            node = document.createElement("div");
+            node.className = "sim-rule-label";
+            node.dataset.robot = key;
+            container.appendChild(node);
+        }
+        if (node.textContent !== point.rule) {
+            node.textContent = point.rule;
+        }
+        node.style.left = `${point.sx * scaleX}px`;
+        node.style.top = `${point.sy * scaleY}px`;
+    }
+    for (const node of Array.from(container.children)) {
+        const robot = (node as HTMLElement).dataset.robot;
+        if (robot === undefined || !seen.has(Number(robot))) {
+            node.remove();
+        }
+    }
 }
 
 /**
