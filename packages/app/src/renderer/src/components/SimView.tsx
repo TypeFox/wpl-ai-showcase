@@ -20,7 +20,7 @@ type GpuStatus = "initializing" | "ready" | "unavailable" | "error";
 
 const STATUS_LABEL: Record<GpuStatus, string> = {
     initializing: "Initializing WebGPU…",
-    ready: "WebGPU ready",
+    ready: "Simulation ready",
     unavailable: "WebGPU unavailable in this environment",
     error: "WebGPU initialization failed",
 };

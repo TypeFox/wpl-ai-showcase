@@ -102,14 +102,44 @@ fn currentCharge(): Number
 fn isCharging(): Bool
 
 /**
- * Seeks a charger and charges (bundled). Reserves the nearest free charger the
- * first tick it is called and holds that reservation while pathing onto it, then
- * refills each tick it stays connected until charged enough, at which point it
- * releases the charger. A no-op only when no charger is free and none is already
- * reserved. Because it bundles seek + connect + refill, a rule can express
- * survival with a single \`charge()\` call rather than pathing manually.
+ * Whether we currently hold a charger reservation: \`charge()\` has claimed a
+ * charger for us and we are either walking to it or connected to it. Unlike
+ * \`isCharging()\` (true only once connected and refilling), this stays true
+ * across the whole approach. Use it to gate charger seeking so a robot that has
+ * already reserved a charger keeps \`charge()\`-ing toward it instead of
+ * re-querying \`nearestFreeCharger()\` — which is non-reserving and may report
+ * none while chargers are contended.
+ * @returns true if the robot has reserved (or occupies) a charger
+ */
+fn hasChargerReserved(): Bool
+
+/**
+ * Reserves the nearest free charger and holds it for the whole approach, so
+ * contending robots never chase the same scarce cell. Idempotent: if we already
+ * hold a reservation it stays ours and this returns true. Committing to charge
+ * drops any order or inbound item we had merely reserved (never one we are
+ * carrying), returning it to the pool. Call this before \`charge()\`; gate it so a
+ * robot only reserves when it actually intends to charge.
+ * @returns true if we now hold a charger reservation, false if all are occupied
+ */
+fn reserveCharger(): Bool
+
+/**
+ * Paths onto our reserved charger and refills one tick's worth once connected.
+ * Requires a reservation from \`reserveCharger()\` — a no-op without one, so the
+ * robot idles until it reserves. Does NOT stop on its own: it keeps topping up
+ * every tick it is called, so the policy owns the high-water mark. Watch
+ * \`currentCharge()\` while \`isCharging()\` and call \`releaseCharger()\` to stop.
  */
 fn charge(): Void
+
+/**
+ * Releases our charger reservation and stops charging, freeing the scarce
+ * charger for another robot and returning us to the normal rule ladder next
+ * tick. Use it to end a charge cycle at a high-water mark of your choosing
+ * (e.g. once \`currentCharge()\` is high enough). A no-op if we hold no charger.
+ */
+fn releaseCharger(): Void
 
 /**
  * An order to consider claiming (oldest first by default).

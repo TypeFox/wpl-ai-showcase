@@ -1,10 +1,20 @@
 import { describe, expect, it } from "vitest";
+import { PolicyCompiler } from "../src/apply.js";
 import {
     CHARGER_COUNT,
     DEFAULT_STORAGE_CAPACITY,
     GridSim,
 } from "../src/sim.js";
 import { makeDefaultSim } from "./helpers/default-sim.js";
+
+/** Compile a WPL policy string to a strategy, throwing on any diagnostic. */
+async function compileStrategy(src: string) {
+    const result = await new PolicyCompiler().apply(src);
+    if (!result.ok) {
+        throw new Error("policy failed to compile");
+    }
+    return result.strategy;
+}
 
 // these tests cover the Sim 2b slice: the battery economy (drain per tick,
 // scarce chargers, seek/charge/return, dead-as-obstacle) and the put-away flow
@@ -68,6 +78,131 @@ describe("GridSim battery economy", () => {
         }
         expect(sawCharging).toBe(true);
         expect(sawRecharge).toBe(true);
+    });
+
+    it("reports a reserved charger through hasChargerReserved() once reserveCharger() commits", async () => {
+        // hasChargerReserved() must flip true the moment reserveCharger() claims a
+        // charger and stay true across the whole approach — before the robot is
+        // connected and refilling (which is what isCharging() reports). We prove
+        // it end-to-end: a robot that has reserved a charger takes the "settled"
+        // rule; only an unreserved low robot takes the "seeking" rule that
+        // reserves. Seeing the settled rule own a tick means the builtin observed
+        // the reservation the seeking rule established on a prior tick.
+        const sim = new GridSim({
+            width: 24,
+            height: 24,
+            robotCount: 8,
+            batteryDrainPerTick: 1,
+        });
+        sim.setStrategy(
+            await compileStrategy(`
+                rule "settled on charger" when hasChargerReserved() {
+                    charge()
+                }
+                rule "seeking charger" when currentCharge() < 0.3 {
+                    if (reserveCharger()) { charge() } else { yield }
+                }
+                default { park() }
+            `),
+        );
+        let sawSettled = false;
+        for (let t = 0; t < 800 && !sawSettled; t += 1) {
+            sim.step();
+            sawSettled = sim
+                .snapshot()
+                .robots.some(
+                    (r) => r.currentRule === 'rule "settled on charger"',
+                );
+        }
+        expect(sawSettled).toBe(true);
+    });
+
+    it("reserveCharger() reserves once and charge() no-ops without a reservation", async () => {
+        // charge() no longer bundles reservation: with a policy that only ever
+        // calls charge() (never reserveCharger), no robot can connect, so no robot
+        // ever enters the charging activity — proving the split.
+        const noReserve = new GridSim({
+            width: 24,
+            height: 24,
+            robotCount: 8,
+            batteryDrainPerTick: 1,
+        });
+        noReserve.setStrategy(
+            await compileStrategy(`
+                rule "charge blindly" when currentCharge() < 0.9 { charge() }
+                default { park() }
+            `),
+        );
+        let sawCharging = false;
+        for (let t = 0; t < 400 && !sawCharging; t += 1) {
+            noReserve.step();
+            sawCharging = noReserve
+                .snapshot()
+                .robots.some((r) => r.activity === "charging");
+        }
+        expect(sawCharging).toBe(false);
+
+        // with reserveCharger() first, robots do connect and charge.
+        const withReserve = new GridSim({
+            width: 24,
+            height: 24,
+            robotCount: 8,
+            batteryDrainPerTick: 1,
+        });
+        withReserve.setStrategy(
+            await compileStrategy(`
+                rule "charge" when currentCharge() < 0.9 {
+                    if (reserveCharger()) { charge() } else { yield }
+                }
+                default { park() }
+            `),
+        );
+        let sawChargingReserved = false;
+        for (let t = 0; t < 400 && !sawChargingReserved; t += 1) {
+            withReserve.step();
+            sawChargingReserved = withReserve
+                .snapshot()
+                .robots.some((r) => r.activity === "charging");
+        }
+        expect(sawChargingReserved).toBe(true);
+    });
+
+    it("releaseCharger() frees the charger the tick after a robot connects", async () => {
+        // with a rule that releases the instant isCharging() is true, a robot
+        // connects on tick N (activity 'charging') and is flipped off on tick N+1.
+        // So no robot is ever observed 'charging' on two consecutive ticks — the
+        // release actually stops the charge cycle rather than the sim holding on.
+        const sim = new GridSim({
+            width: 24,
+            height: 24,
+            robotCount: 8,
+            batteryDrainPerTick: 1,
+        });
+        sim.setStrategy(
+            await compileStrategy(`
+                rule "let go once charging" when isCharging() { releaseCharger() }
+                rule "seek" when currentCharge() < 0.3 {
+                    if (reserveCharger()) { charge() } else { yield }
+                }
+                default { park() }
+            `),
+        );
+        const wasCharging = new Map<number, boolean>();
+        let sawAnyCharge = false;
+        for (let t = 0; t < 400; t += 1) {
+            sim.step();
+            for (const r of sim.snapshot().robots) {
+                const charging = r.activity === "charging";
+                if (charging) {
+                    sawAnyCharge = true;
+                    // must not have been charging on the immediately prior tick.
+                    expect(wasCharging.get(r.id) ?? false).toBe(false);
+                }
+                wasCharging.set(r.id, charging);
+            }
+        }
+        // sanity: the scenario actually exercised charging at all.
+        expect(sawAnyCharge).toBe(true);
     });
 
     it("marks a robot dead when its battery is exhausted and it becomes an obstacle", () => {

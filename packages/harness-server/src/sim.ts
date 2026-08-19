@@ -81,13 +81,6 @@ const DEFAULT_BATTERY_DRAIN_PER_TICK = 0.2;
 /** Battery units restored per tick while a robot sits on a charger. */
 const DEFAULT_CHARGE_PER_TICK = 5;
 
-/**
- * Battery fraction (0..1) at or above which a charging robot returns to work.
- * The gap to the current min battery fraction creates hysteresis so robots do not
- * thrash on and off the scarce chargers.
- */
-const CHARGED_ENOUGH_FRACTION = 0.8;
-
 /** Default finite capacity of each storage container (put-away is bounded). */
 export const DEFAULT_STORAGE_CAPACITY = 1;
 
@@ -708,6 +701,12 @@ export class GridSim {
                 return robot.battery / MAX_BATTERY;
             case "isCharging":
                 return robot.activity === "charging";
+            case "hasChargerReserved":
+                // true across the whole charge approach (reserved + walking, or
+                // connected), unlike isCharging() which flips true only once
+                // refilling. Mirrors hasOrder() so a policy can keep charging
+                // toward a reserved charger without re-querying nearestFreeCharger().
+                return robot.chargerId !== undefined;
             case "nearestCharger":
                 return this.chargerHandle(
                     this.nearestChargerCell(robot, false),
@@ -716,8 +715,13 @@ export class GridSim {
                 return this.chargerHandle(this.nearestChargerCell(robot, true));
             case "freeChargerCount":
                 return this.countFreeChargers();
+            case "reserveCharger":
+                return this.actReserveCharger(robot);
             case "charge":
                 this.actCharge(robot);
+                return undefined;
+            case "releaseCharger":
+                this.actReleaseCharger(robot);
                 return undefined;
 
             // ---- orders / fulfillment ----
@@ -857,36 +861,50 @@ export class GridSim {
     // no leg auto-routes to the next. All reuse the pathing/stock primitives.
 
     /**
-     * Action: charge (bundled reserve -> path -> connect -> refill). Reserves the
-     * robot's nearest free charger the moment it commits and holds that
-     * reservation through travel — as the old built-in seek/charge ladder did —
+     * Action: reserve the nearest free charger, holding it for the whole approach
      * so contending robots (chargers are scarcer than robots) never chase the
-     * same cell and re-path. Charging requires the robot to be *on* the charger
-     * cell (charger cells are walkable, so `moveToward` lands on them); the refill
-     * only commits once connected. A no-op when no charger is free and none is
-     * already reserved, so the robot idles and retries next tick.
+     * same cell and re-path. Idempotent: if this robot already holds a
+     * reservation it keeps it and reports success. Committing to charge is a
+     * survival preemption, so it drops any order/inbound item the robot had
+     * merely reserved (never one it is carrying — carry rules fire first),
+     * returning that resource to the pool instead of pinning it for the whole
+     * charge cycle; without this a low-battery robot that had claimed an inbound
+     * item would leak the claim exactly as a parking robot would.
+     *
+     * @param robot the acting robot
+     * @returns true if the robot now holds a charger reservation, false if every
+     *   charger is occupied and none was already held
      */
-    private actCharge(robot: Robot): void {
-        // survival preempts any pending job: a robot diverting to charge gives up
-        // an order or inbound item it had merely reserved (never one it is already
-        // carrying — carry rules fire before this) so the resource returns to the
-        // pool instead of being pinned for the whole charge cycle. Without this a
-        // low-battery robot that had claimed an inbound item would leak the claim
-        // exactly as a parking robot would, re-starving the put-away flow.
+    private actReserveCharger(robot: Robot): boolean {
+        if (this.occupiedByChargerOf(robot) !== undefined) {
+            return true;
+        }
+        const charger = this.nearestChargerCell(robot, true);
+        if (charger === undefined) {
+            return false;
+        }
         if (robot.carrying === undefined) {
             this.releaseClaims(robot);
         }
+        charger.occupiedBy = robot.id;
+        robot.chargerId = charger.id;
+        return true;
+    }
 
-        // keep any charger already reserved on the way in; otherwise reserve the
-        // nearest free one now so it is held for the whole approach.
-        let charger = this.occupiedByChargerOf(robot);
+    /**
+     * Action: charge (path -> connect -> refill). Assumes the robot has already
+     * reserved a charger via {@link actReserveCharger}; a no-op otherwise, so the
+     * robot idles and the policy retries (typically by reserving first). Paths
+     * onto the reserved charger cell (charger cells are walkable, so `moveToward`
+     * lands on them) and refills by one tick's worth once connected. Unlike the
+     * old bundled action it does NOT auto-release at a high-water mark — the
+     * policy decides when to `releaseCharger()` (e.g. by watching `currentCharge`
+     * while `isCharging`), so the release threshold lives in the DSL, not here.
+     */
+    private actCharge(robot: Robot): void {
+        const charger = this.occupiedByChargerOf(robot);
         if (charger === undefined) {
-            charger = this.nearestChargerCell(robot, true);
-            if (charger === undefined) {
-                return;
-            }
-            charger.occupiedBy = robot.id;
-            robot.chargerId = charger.id;
+            return;
         }
 
         robot.activity = "toCharger";
@@ -903,9 +921,20 @@ export class GridSim {
             MAX_BATTERY,
             robot.battery + this.chargePerTick,
         );
-        // release the scarce charger once full enough so another robot can use it.
-        if (robot.battery >= CHARGED_ENOUGH_FRACTION * MAX_BATTERY) {
-            this.releaseCharger(robot);
+    }
+
+    /**
+     * Action: release the robot's charger reservation and stop charging, freeing
+     * the scarce charger for another robot. Flips the robot out of the charging
+     * activity so it re-enters the normal rule ladder next tick. A no-op when the
+     * robot holds no reservation.
+     */
+    private actReleaseCharger(robot: Robot): void {
+        if (robot.chargerId === undefined) {
+            return;
+        }
+        this.releaseCharger(robot);
+        if (robot.activity === "charging" || robot.activity === "toCharger") {
             robot.activity = "idle";
         }
     }

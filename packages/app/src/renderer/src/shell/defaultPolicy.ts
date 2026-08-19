@@ -2,17 +2,29 @@
 // text for the scaffold — the grammar that fully parses it lands in a later
 // slice (the current stub grammar only recognizes `rule <name>:`).
 export const DEFAULT_POLICY = `
-// keep topping up once we've settled on a charger, until charged enough; the
-// sim releases the charger and flips us out of 'charging' at the high-water mark.
+// stop at the high-water mark: once topped up to 0.8 release the scarce charger
+// so another robot can use it. The 0.3-seek / 0.8-release gap is hysteresis, so
+// robots do not thrash on and off the chargers. The policy owns this threshold
+// now — charge() no longer auto-releases (reserveCharger/charge/releaseCharger).
+rule "stop charging when full enough" when isCharging() and currentCharge() >= 0.8 {
+    releaseCharger()
+}
+
+// keep topping up while we hold a charger and are still below the mark.
 rule "keep charging" when isCharging() {
     charge()
 }
 
 // survival takes priority: below the low-battery line, abandon work and charge.
-// charge() is bundled — it reserves the nearest free charger, paths onto it, and
-// refills on arrival — so a single action expresses seek-and-charge.
+// reserveCharger() holds the nearest free charger across the approach; once it
+// succeeds we path on and refill. If every charger is taken it yields (returns
+// false), so the robot falls through and retries next tick instead of parking.
 rule "seek charger when low" when currentCharge() < 0.3 {
-    charge()
+    if (reserveCharger()) {
+        charge()
+    } else {
+        yield
+    }
 }
 
 // dedicated stockers: robots 0 and 1 prioritize put-away over fulfillment, so
