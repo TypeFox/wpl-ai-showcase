@@ -246,6 +246,27 @@ body {
     color: var(--muted);
 }
 
+.presenter-collapse-button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    font-size: 11px;
+    line-height: 1;
+    color: var(--text, #e6e6e6);
+    background: rgba(40, 44, 52, 0.9);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    cursor: pointer;
+}
+
+/* when collapsed the header row alone remains, so drop the grid gap. */
+.presenter-controls[data-collapsed] {
+    gap: 0;
+}
+
 .presenter-seed-value {
     font-variant-numeric: tabular-nums;
     font-weight: 600;

@@ -79,6 +79,8 @@ export function PresenterControls({
     onSetScenario,
 }: PresenterControlsProps): React.JSX.Element {
     const [edits, setEdits] = useState<ScenarioConfig>({});
+    // when collapsed only the header row shows, freeing the sim view behind it.
+    const [collapsed, setCollapsed] = useState(false);
 
     // controls are usable only when connected and not locked by a running pass.
     const interactive = enabled && !locked;
@@ -105,8 +107,22 @@ export function PresenterControls({
             className="presenter-controls"
             data-testid="presenter-controls"
             data-locked={locked ? "" : undefined}
+            data-collapsed={collapsed ? "" : undefined}
         >
             <div className="presenter-seed" data-testid="presenter-seed">
+                <button
+                    type="button"
+                    className="presenter-collapse-button"
+                    data-testid="presenter-collapse-button"
+                    aria-expanded={!collapsed}
+                    aria-label={
+                        collapsed ? "Expand controls" : "Collapse controls"
+                    }
+                    title={collapsed ? "Expand controls" : "Collapse controls"}
+                    onClick={() => setCollapsed((prev) => !prev)}
+                >
+                    {collapsed ? "▸" : "▾"}
+                </button>
                 <span className="presenter-seed-label">Seed</span>
                 <span className="presenter-seed-value">{seed}</span>
                 <button
@@ -119,33 +135,39 @@ export function PresenterControls({
                     Reseed
                 </button>
             </div>
-            <div className="presenter-dials">
-                {DIALS.map((dial) => (
-                    <label key={dial.key} className="presenter-dial">
-                        <span className="presenter-dial-label">
-                            {dial.label}
-                        </span>
-                        <input
-                            type="number"
-                            data-testid={`dial-${dial.key}`}
-                            min={dial.min}
-                            step={dial.step}
-                            value={dialValue(dial.key)}
-                            disabled={!interactive}
-                            onChange={(e) => onChange(dial.key, e.target.value)}
-                        />
-                    </label>
-                ))}
-            </div>
-            <button
-                type="button"
-                className="apply-scenario-button"
-                data-testid="apply-scenario-button"
-                disabled={!interactive}
-                onClick={apply}
-            >
-                Apply
-            </button>
+            {!collapsed && (
+                <>
+                    <div className="presenter-dials">
+                        {DIALS.map((dial) => (
+                            <label key={dial.key} className="presenter-dial">
+                                <span className="presenter-dial-label">
+                                    {dial.label}
+                                </span>
+                                <input
+                                    type="number"
+                                    data-testid={`dial-${dial.key}`}
+                                    min={dial.min}
+                                    step={dial.step}
+                                    value={dialValue(dial.key)}
+                                    disabled={!interactive}
+                                    onChange={(e) =>
+                                        onChange(dial.key, e.target.value)
+                                    }
+                                />
+                            </label>
+                        ))}
+                    </div>
+                    <button
+                        type="button"
+                        className="apply-scenario-button"
+                        data-testid="apply-scenario-button"
+                        disabled={!interactive}
+                        onClick={apply}
+                    >
+                        Apply
+                    </button>
+                </>
+            )}
         </div>
     );
 }
