@@ -1,87 +1,130 @@
-// the WebGPU isometric renderer for the walking-skeleton sim. It draws the grid
-// footprint and the robots as isometric diamonds/boxes under a fixed overhead
-// camera (ADR-0007). Positions come already-interpolated from the render loop,
-// so this module is a thin, stateless-per-frame drawer over a small instanced
-// pipeline. It touches WebGPU only; the projection math lives in simRender.ts.
+// the WebGPU isometric renderer for the sim. It draws the grid footprint,
+// topology, robots and orders as real shaded cuboids under a fixed orthographic
+// isometric camera (ADR-0007). Positions come already-interpolated from the
+// render loop, so this module is a thin, stateless-per-frame drawer over an
+// instanced cube pipeline with a depth buffer. It touches WebGPU only; the
+// camera + geometry math live in simRender.ts.
 
 import {
-    buildOrderTiles,
-    buildPathableTiles,
-    buildRobotTiles,
-    buildTopologyTiles,
-    computeSceneTransform,
-    projectIso,
+    buildFootprintBox,
+    buildOrderBoxes,
+    buildPathableBoxes,
+    buildRobotBoxes,
+    buildTopologyBoxes,
+    computeIsoCamera,
     type RobotView,
+    type SceneBox,
     type Topology,
 } from "./simRender";
 import type { GridDims } from "wpl-harness-server/protocol";
 
-// a single unit quad (two triangles) in clip-independent local space; the
-// vertex shader places and scales it per instance and applies the isometric +
-// viewport transform via the uniform block.
-const QUAD_VERTICES = new Float32Array([0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1]);
+// a unit cube centered at the origin, spanning [-0.5, 0.5]^3. Each of the 6
+// faces is two triangles (36 vertices); every vertex carries its position and
+// the face normal so the shader can shade faces by orientation. Layout per
+// vertex: px, py, pz, nx, ny, nz. One face per row-group, kept unformatted so
+// the position/normal grouping stays readable.
+// biome-ignore format: hand-aligned vertex table, one face per group
+const CUBE_VERTICES = new Float32Array([
+    // +z (top)
+    -0.5,-0.5, 0.5,  0,0,1,   0.5,-0.5, 0.5,  0,0,1,   0.5, 0.5, 0.5,  0,0,1,
+    -0.5,-0.5, 0.5,  0,0,1,   0.5, 0.5, 0.5,  0,0,1,  -0.5, 0.5, 0.5,  0,0,1,
+    // -z (bottom)
+    -0.5,-0.5,-0.5,  0,0,-1,  0.5, 0.5,-0.5,  0,0,-1,  0.5,-0.5,-0.5,  0,0,-1,
+    -0.5,-0.5,-0.5,  0,0,-1, -0.5, 0.5,-0.5,  0,0,-1,  0.5, 0.5,-0.5,  0,0,-1,
+    // +x
+     0.5,-0.5,-0.5,  1,0,0,   0.5, 0.5, 0.5,  1,0,0,   0.5,-0.5, 0.5,  1,0,0,
+     0.5,-0.5,-0.5,  1,0,0,   0.5, 0.5,-0.5,  1,0,0,   0.5, 0.5, 0.5,  1,0,0,
+    // -x
+    -0.5,-0.5,-0.5, -1,0,0,  -0.5,-0.5, 0.5, -1,0,0,  -0.5, 0.5, 0.5, -1,0,0,
+    -0.5,-0.5,-0.5, -1,0,0,  -0.5, 0.5, 0.5, -1,0,0,  -0.5, 0.5,-0.5, -1,0,0,
+    // +y
+    -0.5, 0.5,-0.5,  0,1,0,  -0.5, 0.5, 0.5,  0,1,0,   0.5, 0.5, 0.5,  0,1,0,
+    -0.5, 0.5,-0.5,  0,1,0,   0.5, 0.5, 0.5,  0,1,0,   0.5, 0.5,-0.5,  0,1,0,
+    // -y
+    -0.5,-0.5,-0.5,  0,-1,0,  0.5,-0.5, 0.5,  0,-1,0, -0.5,-0.5, 0.5,  0,-1,0,
+    -0.5,-0.5,-0.5,  0,-1,0,  0.5,-0.5,-0.5,  0,-1,0,  0.5,-0.5, 0.5,  0,-1,0,
+]);
 
-// WGSL: instanced quads. Each instance supplies a screen-space center, a
-// half-size, and an rgba color; the uniform carries the pixel->clip transform.
+/** Vertices in the cube mesh (6 faces * 2 triangles * 3 verts). */
+const CUBE_VERTEX_COUNT = 36;
+/** Floats per cube vertex: position(3) + normal(3). */
+const FLOATS_PER_VERTEX = 6;
+
+// WGSL: instanced cubes. The uniform carries the world->clip view-projection
+// matrix and the light direction; each instance supplies a world-space center,
+// a half-extent, and an rgba color. The vertex shader places + scales the unit
+// cube and the fragment shader shades each face by an ambient term (the general
+// overhead warehouse lighting) plus a directional term from the light.
 const SHADER = /* wgsl */ `
 struct Uniforms {
-    viewport : vec2<f32>,
-    offset   : vec2<f32>,
+    viewProj : mat4x4<f32>,
+    light    : vec4<f32>,   // xyz = normalized light dir, w unused
 };
 @group(0) @binding(0) var<uniform> u : Uniforms;
 
 struct VsIn {
-    @location(0) corner   : vec2<f32>,
-    @location(1) center   : vec2<f32>,
-    @location(2) halfSize : vec2<f32>,
-    @location(3) color    : vec4<f32>,
+    @location(0) pos      : vec3<f32>,
+    @location(1) normal   : vec3<f32>,
+    @location(2) center   : vec3<f32>,
+    @location(3) halfSize : vec3<f32>,
+    @location(4) color    : vec4<f32>,
 };
 
 struct VsOut {
-    @builtin(position) pos : vec4<f32>,
-    @location(0) color     : vec4<f32>,
+    @builtin(position) clip : vec4<f32>,
+    @location(0) color      : vec4<f32>,
+    @location(1) normal     : vec3<f32>,
 };
 
 @vertex
 fn vs(in : VsIn) -> VsOut {
-    // corner in [0,1]^2 -> [-1,1]^2 around the instance center.
-    let local = (in.corner - vec2<f32>(0.5, 0.5)) * 2.0 * in.halfSize;
-    let screen = in.center + local + u.offset;
-    // pixel space -> clip space; flip Y so +y points down on screen.
-    let clip = vec2<f32>(
-        screen.x / u.viewport.x * 2.0 - 1.0,
-        1.0 - screen.y / u.viewport.y * 2.0,
-    );
+    let world = in.center + in.pos * (in.halfSize * 2.0);
     var out : VsOut;
-    out.pos = vec4<f32>(clip, 0.0, 1.0);
+    out.clip = u.viewProj * vec4<f32>(world, 1.0);
     out.color = in.color;
+    out.normal = in.normal;
     return out;
 }
 
+// ambient floor so no face reads pure black (general overhead warehouse light),
+// plus a directional term that brightens faces turned toward the key light. The
+// three-tone result (bright top, mid + dark sides) sells the cuboid form.
+const AMBIENT : f32 = 0.55;
+const DIRECT  : f32 = 0.45;
+
 @fragment
 fn fs(in : VsOut) -> @location(0) vec4<f32> {
-    return in.color;
+    let n = normalize(in.normal);
+    let diffuse = max(dot(n, u.light.xyz), 0.0);
+    let shade = AMBIENT + DIRECT * diffuse;
+    return vec4<f32>(in.color.rgb * shade, in.color.a);
 }
 `;
 
-/** Bytes per instance: center(2) + halfSize(2) + color(4) = 8 floats. */
-const FLOATS_PER_INSTANCE = 8;
+/** Floats per instance: center(3) + halfSize(3) + color(4) = 10. */
+const FLOATS_PER_INSTANCE = 10;
+/** Depth texture format for the occlusion pass. */
+const DEPTH_FORMAT: GPUTextureFormat = "depth24plus";
 
 /**
- * A WebGPU renderer for the isometric sim scene. Construct with an acquired
- * device + configured context, then call {@link draw} each animation frame with
- * the interpolated robot frames and the grid dimensions.
+ * A WebGPU renderer for the isometric sim scene, drawing shaded 3D cuboids under
+ * a fixed orthographic isometric camera with a depth buffer. Construct with an
+ * acquired device + configured context, then call {@link draw} each animation
+ * frame with the interpolated robot frames and the grid dimensions.
  */
 export class WebGpuSimRenderer {
     private readonly device: GPUDevice;
     private readonly context: GPUCanvasContext;
     private readonly format: GPUTextureFormat;
     private readonly pipeline: GPURenderPipeline;
-    private readonly quadBuffer: GPUBuffer;
+    private readonly cubeBuffer: GPUBuffer;
     private readonly uniformBuffer: GPUBuffer;
     private readonly bindGroup: GPUBindGroup;
     private instanceBuffer: GPUBuffer | undefined;
     private instanceCapacity = 0;
+    private depthTexture: GPUTexture | undefined;
+    private depthWidth = 0;
+    private depthHeight = 0;
 
     constructor(
         device: GPUDevice,
@@ -92,14 +135,15 @@ export class WebGpuSimRenderer {
         this.context = context;
         this.format = format;
 
-        this.quadBuffer = device.createBuffer({
-            size: QUAD_VERTICES.byteLength,
+        this.cubeBuffer = device.createBuffer({
+            size: CUBE_VERTICES.byteLength,
             usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
         });
-        device.queue.writeBuffer(this.quadBuffer, 0, QUAD_VERTICES);
+        device.queue.writeBuffer(this.cubeBuffer, 0, CUBE_VERTICES);
 
         this.uniformBuffer = device.createBuffer({
-            size: 4 * 4, // vec2 viewport + vec2 offset
+            // mat4x4 (16 floats) + light vec4 (4 floats) = 20 floats.
+            size: 20 * 4,
             usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
         });
 
@@ -111,12 +155,17 @@ export class WebGpuSimRenderer {
                 entryPoint: "vs",
                 buffers: [
                     {
-                        arrayStride: 2 * 4,
+                        arrayStride: FLOATS_PER_VERTEX * 4,
                         attributes: [
                             {
                                 shaderLocation: 0,
                                 offset: 0,
-                                format: "float32x2",
+                                format: "float32x3",
+                            },
+                            {
+                                shaderLocation: 1,
+                                offset: 12,
+                                format: "float32x3",
                             },
                         ],
                     },
@@ -125,18 +174,18 @@ export class WebGpuSimRenderer {
                         stepMode: "instance",
                         attributes: [
                             {
-                                shaderLocation: 1,
-                                offset: 0,
-                                format: "float32x2",
-                            },
-                            {
                                 shaderLocation: 2,
-                                offset: 8,
-                                format: "float32x2",
+                                offset: 0,
+                                format: "float32x3",
                             },
                             {
                                 shaderLocation: 3,
-                                offset: 16,
+                                offset: 12,
+                                format: "float32x3",
+                            },
+                            {
+                                shaderLocation: 4,
+                                offset: 24,
                                 format: "float32x4",
                             },
                         ],
@@ -148,7 +197,18 @@ export class WebGpuSimRenderer {
                 entryPoint: "fs",
                 targets: [{ format }],
             },
-            primitive: { topology: "triangle-list" },
+            primitive: {
+                // no back-face culling: the custom orthographic-iso matrix can
+                // flip triangle winding, and the depth buffer already resolves
+                // occlusion correctly, so culling would only risk dropping
+                // visible faces for no real gain at this instance count.
+                topology: "triangle-list",
+            },
+            depthStencil: {
+                format: DEPTH_FORMAT,
+                depthWriteEnabled: true,
+                depthCompare: "less",
+            },
         });
 
         this.bindGroup = device.createBindGroup({
@@ -158,10 +218,11 @@ export class WebGpuSimRenderer {
     }
 
     /**
-     * Render one frame: the grid footprint as a large flat diamond, the fixed
-     * I/O topology (input slot, dropoff band, storage blocks), plus each robot
-     * as a smaller diamond tile. The scene is centered in the canvas by a
-     * uniform offset so the fixed camera keeps the whole warehouse in view.
+     * Render one frame: the grid footprint as a flat slab, the fixed I/O
+     * topology (input slot, dropoff band, chargers, inbound, storage blocks),
+     * each robot as a cuboid, and the pending-order stack on top. All boxes are
+     * positioned in grid/world space; the orthographic isometric camera keeps
+     * the whole warehouse in view with correct depth occlusion.
      *
      * @param robots interpolated robot views (position, activity, battery)
      * @param grid the grid dimensions
@@ -176,24 +237,20 @@ export class WebGpuSimRenderer {
         const width = canvas.width;
         const height = canvas.height;
 
-        // fit + center the whole isometric grid in the canvas (shared with the
-        // debug label overlay so HTML labels track the drawn robots).
-        const transform = computeSceneTransform(grid, width, height);
-        const tile = transform.tile;
-
-        const instances = this.buildInstances(robots, grid, tile, topology);
+        const camera = computeIsoCamera(grid, width, height);
+        const instances = this.buildInstances(robots, grid, topology);
         this.uploadInstances(instances.data);
 
-        this.device.queue.writeBuffer(
-            this.uniformBuffer,
-            0,
-            new Float32Array([
-                width,
-                height,
-                transform.offsetX,
-                transform.offsetY,
-            ]),
-        );
+        // uniform: view-projection matrix (16) followed by light dir (vec4).
+        const uniforms = new Float32Array(20);
+        uniforms.set(camera.viewProj, 0);
+        uniforms[16] = camera.light[0];
+        uniforms[17] = camera.light[1];
+        uniforms[18] = camera.light[2];
+        uniforms[19] = 0;
+        this.device.queue.writeBuffer(this.uniformBuffer, 0, uniforms);
+
+        const depthView = this.ensureDepth(width, height);
 
         const encoder = this.device.createCommandEncoder();
         const pass = encoder.beginRenderPass({
@@ -205,91 +262,70 @@ export class WebGpuSimRenderer {
                     storeOp: "store",
                 },
             ],
+            depthStencilAttachment: {
+                view: depthView,
+                depthClearValue: 1,
+                depthLoadOp: "clear",
+                depthStoreOp: "store",
+            },
         });
         pass.setPipeline(this.pipeline);
         pass.setBindGroup(0, this.bindGroup);
-        pass.setVertexBuffer(0, this.quadBuffer);
+        pass.setVertexBuffer(0, this.cubeBuffer);
         if (this.instanceBuffer !== undefined && instances.count > 0) {
             pass.setVertexBuffer(1, this.instanceBuffer);
-            pass.draw(6, instances.count);
+            pass.draw(CUBE_VERTEX_COUNT, instances.count);
         }
         pass.end();
         this.device.queue.submit([encoder.finish()]);
     }
 
     /**
-     * Build the per-instance data in painter order: grid footprint, the subtle
-     * pathable-cell diamonds (so the walkable route set is legible), then the
-     * fixed I/O topology (floor markings + storage blocks), then one tile per
-     * robot on top.
+     * Build the per-instance cube data: the grid footprint slab, the pathable
+     * floor cells, the fixed topology (floor markings + storage blocks + inbound
+     * stack), the robots, and finally the pending-order stack. With a depth
+     * buffer the emit order no longer decides occlusion, so this is simply the
+     * union of every builder's boxes.
      */
     private buildInstances(
         robots: readonly RobotView[],
         grid: GridDims,
-        tile: number,
         topology: Topology,
     ): { data: Float32Array<ArrayBuffer>; count: number } {
-        const pathableTiles = buildPathableTiles(grid, topology.storage, tile);
-        const topologyTiles = buildTopologyTiles(topology, tile);
-        const robotTiles = buildRobotTiles(robots, tile);
-        // the pending-order stack draws LAST so it stays legible over robots
-        // standing in the dropoff zone (unlike the inbound stack in topology).
-        const orderTiles = buildOrderTiles(topology, tile);
-        const count =
-            1 +
-            pathableTiles.length +
-            topologyTiles.length +
-            robotTiles.length +
-            orderTiles.length;
+        const boxes: SceneBox[] = [
+            buildFootprintBox(grid),
+            ...buildPathableBoxes(grid, topology.storage),
+            ...buildTopologyBoxes(topology),
+            ...buildRobotBoxes(robots),
+            ...buildOrderBoxes(topology),
+        ];
+        const count = boxes.length;
         const data = new Float32Array(count * FLOATS_PER_INSTANCE);
-
-        // instance 0: the grid footprint, a dim diamond spanning the whole grid.
-        const gc = projectIso(grid.width / 2, grid.height / 2, tile);
-        const half = ((grid.width + grid.height) * tile) / 2;
-        this.writeInstance(
-            data,
-            0,
-            gc.sx,
-            gc.sy,
-            half,
-            half / 2,
-            [0.16, 0.18, 0.24, 1],
-        );
-
-        // painter order: pathable floor cells, then topology floor/blocks, then
-        // robots, and finally the order stack on top of everything.
-        let next = 1;
-        for (const t of [
-            ...pathableTiles,
-            ...topologyTiles,
-            ...robotTiles,
-            ...orderTiles,
-        ]) {
-            this.writeInstance(data, next, t.cx, t.cy, t.hx, t.hy, t.color);
-            next += 1;
+        for (let i = 0; i < count; i++) {
+            this.writeInstance(data, i, boxes[i]!);
         }
         return { data, count };
     }
 
-    /** Write one instance's center/halfSize/color into the packed array. */
+    /** Write one box's world center / half-extent / color into the packed array. */
     private writeInstance(
         data: Float32Array,
         index: number,
-        cx: number,
-        cy: number,
-        hx: number,
-        hy: number,
-        color: readonly [number, number, number, number],
+        box: SceneBox,
     ): void {
         const base = index * FLOATS_PER_INSTANCE;
-        data[base] = cx;
-        data[base + 1] = cy;
-        data[base + 2] = hx;
-        data[base + 3] = hy;
-        data[base + 4] = color[0];
-        data[base + 5] = color[1];
-        data[base + 6] = color[2];
-        data[base + 7] = color[3];
+        // center: (cx, cy) on the ground plane, z at the box's vertical middle.
+        data[base] = box.cx;
+        data[base + 1] = box.cy;
+        data[base + 2] = box.base + box.height / 2;
+        // half-extents on x/y (ground) and z (height).
+        data[base + 3] = box.hx;
+        data[base + 4] = box.hy;
+        data[base + 5] = box.height / 2;
+        data[base + 6] = box.color[0];
+        data[base + 7] = box.color[1];
+        data[base + 8] = box.color[2];
+        data[base + 9] = box.color[3];
     }
 
     /** (Re)allocate the instance buffer as needed and upload the frame data. */
@@ -302,16 +338,36 @@ export class WebGpuSimRenderer {
             });
             this.instanceCapacity = data.byteLength;
         }
-        if (this.instanceBuffer !== undefined) {
+        if (this.instanceBuffer !== undefined && data.byteLength > 0) {
             this.device.queue.writeBuffer(this.instanceBuffer, 0, data);
         }
     }
 
+    /** (Re)create the depth texture to match the canvas size and return its view. */
+    private ensureDepth(width: number, height: number): GPUTextureView {
+        if (
+            this.depthTexture === undefined ||
+            this.depthWidth !== width ||
+            this.depthHeight !== height
+        ) {
+            this.depthTexture?.destroy();
+            this.depthTexture = this.device.createTexture({
+                size: { width, height },
+                format: DEPTH_FORMAT,
+                usage: GPUTextureUsage.RENDER_ATTACHMENT,
+            });
+            this.depthWidth = width;
+            this.depthHeight = height;
+        }
+        return this.depthTexture.createView();
+    }
+
     /** Release GPU resources held by the renderer. */
     dispose(): void {
-        this.quadBuffer.destroy();
+        this.cubeBuffer.destroy();
         this.uniformBuffer.destroy();
         this.instanceBuffer?.destroy();
+        this.depthTexture?.destroy();
     }
 
     /** @returns the canvas texture format the renderer was configured with. */

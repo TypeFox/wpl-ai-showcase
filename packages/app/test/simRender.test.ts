@@ -1,10 +1,12 @@
 import { describe, expect, test } from "vitest";
 import {
     batteryFillRgba,
-    buildOrderTiles,
-    buildPathableTiles,
-    buildRobotTiles,
-    buildTopologyTiles,
+    buildFootprintBox,
+    buildOrderBoxes,
+    buildPathableBoxes,
+    buildRobotBoxes,
+    buildTopologyBoxes,
+    computeIsoCamera,
     computeSceneTransform,
     interpolateRobots,
     itemColorRgba,
@@ -117,7 +119,22 @@ describe("itemColorRgba", () => {
     });
 });
 
-describe("buildTopologyTiles", () => {
+describe("buildFootprintBox", () => {
+    test("spans the whole grid, centered, as a flat slab on the ground", () => {
+        const box = buildFootprintBox({ width: 8, height: 6 });
+        // centered on the grid's cell span (cells 0..7 -> center 3.5).
+        expect(box.cx).toBeCloseTo(3.5);
+        expect(box.cy).toBeCloseTo(2.5);
+        // wide enough to cover every cell (half-extent >= half the span).
+        expect(box.hx).toBeGreaterThanOrEqual(4);
+        expect(box.hy).toBeGreaterThanOrEqual(3);
+        // a thin slab that sits at/under the ground plane.
+        expect(box.height).toBeLessThan(0.1);
+        expect(box.base).toBeLessThanOrEqual(0);
+    });
+});
+
+describe("buildTopologyBoxes", () => {
     const topology = {
         inputSlot: { x: 2, y: 0 },
         dropoff: [
@@ -130,58 +147,52 @@ describe("buildTopologyTiles", () => {
         orders: [],
     };
 
-    test("emits one tile per input/dropoff/charger cell, inbound item, and storage block", () => {
-        const tiles = buildTopologyTiles(topology, 10);
+    test("emits one box per input/dropoff/charger cell, inbound item, and storage block", () => {
+        const boxes = buildTopologyBoxes(topology);
         // 1 input + 2 dropoff + 1 charger + 2 inbound + 1 storage = 7.
-        expect(tiles).toHaveLength(7);
+        expect(boxes).toHaveLength(7);
     });
 
-    test("places floor markings before storage blocks (painter order)", () => {
-        const tiles = buildTopologyTiles(topology, 10);
-        // the input slot's screen center matches its projected cell.
-        const input = projectIso(2, 0, 10);
-        expect(tiles[0]?.cx).toBeCloseTo(input.sx);
-        expect(tiles[0]?.cy).toBeCloseTo(input.sy);
-        // the last tile is the storage block, lifted up the screen and narrower.
-        const storage = tiles[tiles.length - 1];
-        const storageCell = projectIso(3, 3, 10);
-        expect(storage?.cx).toBeCloseTo(storageCell.sx);
-        expect(storage?.cy).toBeLessThan(storageCell.sy);
-        expect(storage?.hx).toBeLessThan(10);
+    test("floor markings are flat; the storage block is a raised solid cuboid", () => {
+        const boxes = buildTopologyBoxes(topology);
+        // the input slot's ground center matches its cell, drawn as a flat slab.
+        expect(boxes[0]?.cx).toBeCloseTo(2);
+        expect(boxes[0]?.cy).toBeCloseTo(0);
+        expect(boxes[0]?.height).toBeLessThan(0.1);
+        // the storage block sits at its cell but rises well above the floor.
+        const storage = boxes.find((b) => b.cx === 3 && b.cy === 3);
+        expect(storage).toBeDefined();
+        expect(storage!.height).toBeGreaterThan(0.3);
+        expect(storage!.hx).toBeLessThan(0.5);
     });
 
     test("input slot and dropoff use distinct colors", () => {
-        const tiles = buildTopologyTiles(topology, 10);
-        expect(tiles[0]?.color).not.toEqual(tiles[1]?.color);
+        const boxes = buildTopologyBoxes(topology);
+        expect(boxes[0]?.color).not.toEqual(boxes[1]?.color);
     });
 
-    test("draws each charger at its projected cell with its own color", () => {
-        const tiles = buildTopologyTiles(topology, 10);
-        const chargerCell = projectIso(4, 6, 10);
-        const charger = tiles.find(
-            (t) =>
-                Math.abs(t.cx - chargerCell.sx) < 1e-6 &&
-                Math.abs(t.cy - chargerCell.sy) < 1e-6,
-        );
+    test("draws each charger at its cell with its own color", () => {
+        const boxes = buildTopologyBoxes(topology);
+        const charger = boxes.find((b) => b.cx === 4 && b.cy === 6);
         expect(charger).toBeDefined();
         // distinct from the input-slot and dropoff floor colors.
-        expect(charger?.color).not.toEqual(tiles[0]?.color);
-        expect(charger?.color).not.toEqual(tiles[1]?.color);
+        expect(charger?.color).not.toEqual(boxes[0]?.color);
+        expect(charger?.color).not.toEqual(boxes[1]?.color);
     });
 
     test("stacks inbound items above the input slot, oldest lowest, tinted by color", () => {
-        const tiles = buildTopologyTiles(topology, 10);
-        const input = projectIso(2, 0, 10);
-        // the two inbound markers sit above the input slot (smaller sy) ...
-        const inbound = tiles.filter(
-            (t) =>
-                Math.abs(t.cx - input.sx) < 1e-6 &&
-                t.cy < input.sy &&
-                t.hx < 10,
+        const boxes = buildTopologyBoxes(topology);
+        // the two inbound markers sit over the input slot cell, above ground.
+        const inbound = boxes.filter(
+            (b) =>
+                Math.abs(b.cx - 2) < 1e-6 &&
+                Math.abs(b.cy - 0) < 1e-6 &&
+                b.base > 0 &&
+                b.hx < 0.5,
         );
         expect(inbound).toHaveLength(2);
-        // ... and the later item is stacked higher (smaller sy) than the first.
-        expect(inbound[1]!.cy).toBeLessThan(inbound[0]!.cy);
+        // the later item is stacked higher (larger base) than the first.
+        expect(inbound[1]!.base).toBeGreaterThan(inbound[0]!.base);
         // first inbound item is red, tinted like the item palette.
         expect(inbound[0]?.color).toEqual(itemColorRgba("red"));
     });
@@ -191,27 +202,22 @@ describe("buildTopologyTiles", () => {
             ...topology,
             storage: [{ x: 3, y: 3, items: ["green"] }],
         };
-        const tiles = buildTopologyTiles(stocked, 10);
-        const cell = projectIso(3, 3, 10);
-        // the marker sits on top of the container block (same column, higher up).
-        const marker = tiles.find(
-            (t) =>
-                Math.abs(t.cx - cell.sx) < 1e-6 &&
-                t.color === itemColorRgba("green"),
+        const boxes = buildTopologyBoxes(stocked);
+        // the marker sits on top of the container block (same cell, higher base).
+        const marker = boxes.find(
+            (b) =>
+                b.cx === 3 && b.cy === 3 && b.color === itemColorRgba("green"),
         );
         expect(marker).toBeDefined();
-        expect(marker!.cy).toBeLessThan(cell.sy - 10 * 0.35);
-    });
-
-    test("scales tile geometry linearly with the tile size", () => {
-        const a = buildTopologyTiles(topology, 10);
-        const b = buildTopologyTiles(topology, 20);
-        expect(b[0]?.cx).toBeCloseTo((a[0]?.cx ?? 0) * 2);
-        expect(b[0]?.hx).toBeCloseTo((a[0]?.hx ?? 0) * 2);
+        const block = boxes.find(
+            (b) =>
+                b.cx === 3 && b.cy === 3 && b.color !== itemColorRgba("green"),
+        );
+        expect(marker!.base).toBeGreaterThanOrEqual(block!.height);
     });
 });
 
-describe("buildOrderTiles", () => {
+describe("buildOrderBoxes", () => {
     // a base topology whose dropoff cells give the stack an anchor; orders are
     // overridden per test.
     const base = {
@@ -229,152 +235,115 @@ describe("buildOrderTiles", () => {
     const order = (color: string, claimed: boolean) => ({ color, claimed });
 
     test("emits nothing when the dropoff zone is empty (no NaN)", () => {
-        const tiles = buildOrderTiles(
-            { ...base, dropoff: [], orders: [order("red", false)] },
-            10,
-        );
-        expect(tiles).toHaveLength(0);
+        const boxes = buildOrderBoxes({
+            ...base,
+            dropoff: [],
+            orders: [order("red", false)],
+        });
+        expect(boxes).toHaveLength(0);
     });
 
     test("emits nothing when there are no orders", () => {
-        expect(buildOrderTiles(base, 10)).toHaveLength(0);
+        expect(buildOrderBoxes(base)).toHaveLength(0);
     });
 
     test("anchors the stack at the dropoff centroid", () => {
-        const tiles = buildOrderTiles(
-            { ...base, orders: [order("red", false)] },
-            10,
-        );
+        const boxes = buildOrderBoxes({
+            ...base,
+            orders: [order("red", false)],
+        });
         // centroid of (0,5) and (2,5) is (1,5).
-        const centroid = projectIso(1, 5, 10);
-        // both quads share the anchor's x, sitting above it (smaller sy).
-        expect(tiles[0]?.cx).toBeCloseTo(centroid.sx);
-        expect(tiles[0]!.cy).toBeLessThan(centroid.sy);
+        expect(boxes[0]?.cx).toBeCloseTo(1);
+        expect(boxes[0]?.cy).toBeCloseTo(5);
+        // markers rise above the ground plane.
+        expect(boxes[0]!.base).toBeGreaterThan(0);
     });
 
-    test("emits two quads (outer + inner) per order, oldest lowest", () => {
-        const tiles = buildOrderTiles(
-            {
-                ...base,
-                orders: [order("red", false), order("blue", false)],
-            },
-            10,
-        );
-        // 2 orders * 2 quads = 4.
-        expect(tiles).toHaveLength(4);
-        // outer quad tinted by item color; inner quad is the backdrop tone.
-        expect(tiles[0]?.color).toEqual(itemColorRgba("red"));
-        expect(tiles[1]?.color).not.toEqual(itemColorRgba("red"));
-        // inner quad shares the outer's center but is smaller.
-        expect(tiles[1]?.cx).toBeCloseTo(tiles[0]!.cx);
-        expect(tiles[1]?.cy).toBeCloseTo(tiles[0]!.cy);
-        expect(tiles[1]!.hx).toBeLessThan(tiles[0]!.hx);
-        // the second order stacks higher (smaller sy) than the first.
-        expect(tiles[2]!.cy).toBeLessThan(tiles[0]!.cy);
+    test("emits one item-colored cube per order, oldest lowest", () => {
+        const boxes = buildOrderBoxes({
+            ...base,
+            orders: [order("red", false), order("blue", false)],
+        });
+        // one cube per order.
+        expect(boxes).toHaveLength(2);
+        expect(boxes[0]?.color).toEqual(itemColorRgba("red"));
+        expect(boxes[1]?.color).toEqual(itemColorRgba("blue"));
+        // both share the anchor footprint; the second stacks higher.
+        expect(boxes[1]?.cx).toBeCloseTo(boxes[0]!.cx);
+        expect(boxes[1]?.cy).toBeCloseTo(boxes[0]!.cy);
+        expect(boxes[1]!.base).toBeGreaterThan(boxes[0]!.base);
     });
 
-    test("a claimed order has a smaller inner hole than an unclaimed one", () => {
-        const unclaimed = buildOrderTiles(
-            { ...base, orders: [order("red", false)] },
-            10,
-        );
-        const claimed = buildOrderTiles(
-            { ...base, orders: [order("red", true)] },
-            10,
-        );
-        // the inner (backdrop) quad is the second tile of each single order.
-        expect(claimed[1]!.hx).toBeLessThan(unclaimed[1]!.hx);
-        expect(claimed[1]!.hy).toBeLessThan(unclaimed[1]!.hy);
+    test("a claimed order draws shorter than an unclaimed one", () => {
+        const unclaimed = buildOrderBoxes({
+            ...base,
+            orders: [order("red", false)],
+        });
+        const claimed = buildOrderBoxes({
+            ...base,
+            orders: [order("red", true)],
+        });
+        expect(claimed[0]!.height).toBeLessThan(unclaimed[0]!.height);
     });
 
     test("caps at the oldest 8 and adds three overflow dots when more exist", () => {
         const orders = Array.from({ length: 11 }, (_, i) =>
             order(i % 2 === 0 ? "red" : "blue", false),
         );
-        const tiles = buildOrderTiles({ ...base, orders }, 10);
-        // the three overflow dots are square (hx === hy) and share a color; the
-        // outline quads are non-square markers.
-        const dots = tiles.filter((t) => Math.abs(t.hx - t.hy) < 1e-9);
+        const boxes = buildOrderBoxes({ ...base, orders });
+        // the three overflow dots share the neutral overflow color.
+        const dots = boxes.filter(
+            (b) => Math.abs(b.hx - b.hy) < 1e-9 && b.hx < 0.1,
+        );
         expect(dots).toHaveLength(3);
-        // 8 orders * 2 quads + 3 dots = 19 tiles total.
-        expect(tiles).toHaveLength(8 * 2 + 3);
+        // 8 order cubes + 3 dots = 11 boxes total.
+        expect(boxes).toHaveLength(8 + 3);
     });
 
     test("no overflow dots when orders exactly fill the cap", () => {
         const orders = Array.from({ length: 8 }, () => order("red", false));
-        const tiles = buildOrderTiles({ ...base, orders }, 10);
-        // 8 orders * 2 quads, no dots.
-        expect(tiles).toHaveLength(16);
-        const dots = tiles.filter((t) => Math.abs(t.hx - t.hy) < 1e-9);
-        expect(dots).toHaveLength(0);
-    });
-
-    test("scales geometry linearly with the tile size", () => {
-        const a = buildOrderTiles(
-            { ...base, orders: [order("red", false)] },
-            10,
-        );
-        const b = buildOrderTiles(
-            { ...base, orders: [order("red", false)] },
-            20,
-        );
-        expect(b[0]?.cx).toBeCloseTo((a[0]?.cx ?? 0) * 2);
-        expect(b[0]?.hx).toBeCloseTo((a[0]?.hx ?? 0) * 2);
+        const boxes = buildOrderBoxes({ ...base, orders });
+        // 8 order cubes, no dots.
+        expect(boxes).toHaveLength(8);
     });
 });
 
-describe("buildPathableTiles", () => {
-    test("emits one tile per grid cell when nothing is blocked", () => {
-        const tiles = buildPathableTiles({ width: 3, height: 2 }, [], 10);
-        expect(tiles).toHaveLength(6);
+describe("buildPathableBoxes", () => {
+    test("emits one box per grid cell when nothing is blocked", () => {
+        const boxes = buildPathableBoxes({ width: 3, height: 2 }, []);
+        expect(boxes).toHaveLength(6);
     });
 
     test("excludes cells occupied by storage containers", () => {
-        const tiles = buildPathableTiles(
-            { width: 3, height: 2 },
-            [
-                { x: 1, y: 0 },
-                { x: 2, y: 1 },
-            ],
-            10,
-        );
+        const boxes = buildPathableBoxes({ width: 3, height: 2 }, [
+            { x: 1, y: 0 },
+            { x: 2, y: 1 },
+        ]);
         // 6 cells minus 2 blocked = 4 pathable.
-        expect(tiles).toHaveLength(4);
-        // no pathable tile sits at a blocked cell's projected center.
-        const blocked = projectIso(1, 0, 10);
-        const onBlocked = tiles.find(
-            (t) =>
-                Math.abs(t.cx - blocked.sx) < 1e-6 &&
-                Math.abs(t.cy - blocked.sy) < 1e-6,
-        );
+        expect(boxes).toHaveLength(4);
+        // no pathable box sits at a blocked cell.
+        const onBlocked = boxes.find((b) => b.cx === 1 && b.cy === 0);
         expect(onBlocked).toBeUndefined();
     });
 
-    test("places each pathable diamond at its projected cell, inset within it", () => {
-        const tiles = buildPathableTiles({ width: 2, height: 2 }, [], 10);
-        const origin = tiles.find(
-            (t) => Math.abs(t.cx) < 1e-6 && Math.abs(t.cy) < 1e-6,
-        );
+    test("places each pathable slab at its cell, inset within it", () => {
+        const boxes = buildPathableBoxes({ width: 2, height: 2 }, []);
+        const origin = boxes.find((b) => b.cx === 0 && b.cy === 0);
         expect(origin).toBeDefined();
-        // inset: narrower than a full cell (half-width < tile) so the darker
-        // footprint shows through as thin gaps between tiles.
-        expect(origin!.hx).toBeLessThan(10);
+        // inset: narrower than a full cell (half-extent < 0.5) so the darker
+        // footprint shows through as thin gaps between cells.
+        expect(origin!.hx).toBeLessThan(0.5);
         expect(origin!.hx).toBeGreaterThan(0);
+        // a thin floor slab, not a raised block.
+        expect(origin!.height).toBeLessThan(0.1);
     });
 
     test("uses a single subtle color for every pathable cell", () => {
-        const tiles = buildPathableTiles({ width: 3, height: 3 }, [], 10);
-        const first = tiles[0]!.color;
-        for (const t of tiles) {
-            expect(t.color).toEqual(first);
+        const boxes = buildPathableBoxes({ width: 3, height: 3 }, []);
+        const first = boxes[0]!.color;
+        for (const b of boxes) {
+            expect(b.color).toEqual(first);
         }
-    });
-
-    test("scales tile geometry linearly with the tile size", () => {
-        const a = buildPathableTiles({ width: 2, height: 2 }, [], 10);
-        const b = buildPathableTiles({ width: 2, height: 2 }, [], 20);
-        expect(b[0]?.cx).toBeCloseTo((a[0]?.cx ?? 0) * 2);
-        expect(b[0]?.hx).toBeCloseTo((a[0]?.hx ?? 0) * 2);
     });
 });
 
@@ -398,7 +367,7 @@ describe("batteryFillRgba", () => {
     });
 });
 
-describe("buildRobotTiles", () => {
+describe("buildRobotBoxes", () => {
     const view = (over: Partial<RobotView>): RobotView => ({
         id: 0,
         x: 1,
@@ -409,46 +378,51 @@ describe("buildRobotTiles", () => {
     });
 
     test("draws a body + battery track + battery fill for a healthy idle robot", () => {
-        const tiles = buildRobotTiles([view({})], 10);
+        const boxes = buildRobotBoxes([view({})]);
         // body, track, fill = 3 (no carried marker when idle).
-        expect(tiles).toHaveLength(3);
+        expect(boxes).toHaveLength(3);
+    });
+
+    test("the body is a raised cuboid at the robot's cell", () => {
+        const boxes = buildRobotBoxes([view({ x: 2, y: 3 })]);
+        const body = boxes[0];
+        expect(body?.cx).toBeCloseTo(2);
+        expect(body?.cy).toBeCloseTo(3);
+        expect(body!.height).toBeGreaterThan(0.1);
     });
 
     test("omits the battery fill when the robot is dead (battery 0)", () => {
-        const tiles = buildRobotTiles(
-            [view({ activity: "dead", battery: 0 })],
-            10,
-        );
+        const boxes = buildRobotBoxes([view({ activity: "dead", battery: 0 })]);
         // body + empty track only (no fill).
-        expect(tiles).toHaveLength(2);
+        expect(boxes).toHaveLength(2);
     });
 
     test("tints a dead robot's body distinctly from a live robot's", () => {
-        const live = buildRobotTiles([view({ id: 0 })], 10)[0];
-        const dead = buildRobotTiles(
-            [view({ id: 0, activity: "dead", battery: 0 })],
-            10,
-        )[0];
+        const live = buildRobotBoxes([view({ id: 0 })])[0];
+        const dead = buildRobotBoxes([
+            view({ id: 0, activity: "dead", battery: 0 }),
+        ])[0];
         expect(dead?.color).not.toEqual(live?.color);
     });
 
     test("draws a carried-item marker for both toDropoff and toStore", () => {
         for (const activity of ["toDropoff", "toStore"]) {
-            const tiles = buildRobotTiles(
-                [view({ activity, carrying: "green" })],
-                10,
-            );
+            const boxes = buildRobotBoxes([
+                view({ activity, carrying: "green" }),
+            ]);
             // body + marker + track + fill = 4.
-            expect(tiles).toHaveLength(4);
-            const marker = tiles[1];
+            expect(boxes).toHaveLength(4);
+            const marker = boxes[1];
             expect(marker?.color).toEqual(itemColorRgba("green"));
+            // the carried cube sits above the body.
+            expect(marker!.base).toBeGreaterThanOrEqual(boxes[0]!.height);
         }
     });
 
     test("battery fill width is proportional to charge", () => {
-        const full = buildRobotTiles([view({ battery: 100 })], 10);
-        const half = buildRobotTiles([view({ battery: 50 })], 10);
-        // the fill is the last tile for a live robot.
+        const full = buildRobotBoxes([view({ battery: 100 })]);
+        const half = buildRobotBoxes([view({ battery: 50 })]);
+        // the fill is the last box for a live robot.
         const fullFill = full[full.length - 1];
         const halfFill = half[half.length - 1];
         expect(halfFill?.hx).toBeCloseTo((fullFill?.hx ?? 0) / 2);
@@ -476,6 +450,85 @@ describe("computeSceneTransform", () => {
         const t = computeSceneTransform({ width: 0, height: 0 }, 400, 400);
         expect(Number.isFinite(t.tile)).toBe(true);
         expect(t.tile).toBeGreaterThanOrEqual(2);
+    });
+});
+
+describe("computeIsoCamera", () => {
+    const grid = { width: 8, height: 6 };
+    const width = 800;
+    const height = 600;
+
+    // apply the column-major viewProj to a world point, returning clip xyzw.
+    const project = (
+        m: readonly number[],
+        wx: number,
+        wy: number,
+        wz: number,
+    ): { x: number; y: number; z: number; w: number } => ({
+        x: m[0]! * wx + m[4]! * wy + m[8]! * wz + m[12]!,
+        y: m[1]! * wx + m[5]! * wy + m[9]! * wz + m[13]!,
+        z: m[2]! * wx + m[6]! * wy + m[10]! * wz + m[14]!,
+        w: m[3]! * wx + m[7]! * wy + m[11]! * wz + m[15]!,
+    });
+
+    test("emits a 16-float column-major matrix and a normalized light", () => {
+        const cam = computeIsoCamera(grid, width, height);
+        expect(cam.viewProj).toHaveLength(16);
+        const [lx, ly, lz] = cam.light;
+        expect(Math.hypot(lx, ly, lz)).toBeCloseTo(1);
+    });
+
+    test("centers the grid center at clip origin (orthographic, w=1)", () => {
+        const cam = computeIsoCamera(grid, width, height);
+        const c = project(cam.viewProj, grid.width / 2, grid.height / 2, 0);
+        expect(c.w).toBeCloseTo(1);
+        expect(c.x).toBeCloseTo(0);
+        expect(c.y).toBeCloseTo(0);
+    });
+
+    test("+x goes down-right and +y goes down-left on screen (iso ground)", () => {
+        const cam = computeIsoCamera(grid, width, height);
+        const origin = project(cam.viewProj, 0, 0, 0);
+        const px = project(cam.viewProj, 1, 0, 0);
+        const py = project(cam.viewProj, 0, 1, 0);
+        // clip +x is right, clip +y is up; a +x cell step moves right and down.
+        expect(px.x).toBeGreaterThan(origin.x);
+        expect(px.y).toBeLessThan(origin.y);
+        // a +y cell step moves left and down.
+        expect(py.x).toBeLessThan(origin.x);
+        expect(py.y).toBeLessThan(origin.y);
+    });
+
+    test("height lifts a point up the screen (clip +y)", () => {
+        const cam = computeIsoCamera(grid, width, height);
+        const ground = project(cam.viewProj, 2, 2, 0);
+        const raised = project(cam.viewProj, 2, 2, 1);
+        expect(raised.y).toBeGreaterThan(ground.y);
+    });
+
+    test("front geometry gets a smaller depth so it wins depthCompare 'less'", () => {
+        const cam = computeIsoCamera(grid, width, height);
+        // a cell nearer the viewer (larger x+y) should have smaller clip z.
+        const back = project(cam.viewProj, 0, 0, 0);
+        const front = project(cam.viewProj, 7, 5, 0);
+        expect(front.z).toBeLessThan(back.z);
+        // a taller box at the same cell also comes forward (smaller z).
+        const tall = project(cam.viewProj, 0, 0, 3);
+        expect(tall.z).toBeLessThan(back.z);
+    });
+
+    test("clip depth stays within [0, 1] across the grid and stack heights", () => {
+        const cam = computeIsoCamera(grid, width, height);
+        for (const [x, y, z] of [
+            [0, 0, 0],
+            [grid.width, grid.height, 0],
+            [grid.width, grid.height, 4],
+            [0, 0, 4],
+        ]) {
+            const p = project(cam.viewProj, x!, y!, z!);
+            expect(p.z).toBeGreaterThanOrEqual(0);
+            expect(p.z).toBeLessThanOrEqual(1);
+        }
     });
 });
 

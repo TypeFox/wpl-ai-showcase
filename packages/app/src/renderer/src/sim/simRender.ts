@@ -1,8 +1,10 @@
 // pure render-side math for the walking-skeleton sim. The harness reports the
 // true state on a discrete tick grid (ADR-0007); this module interpolates
-// between two successive tick snapshots for smooth motion and projects grid
-// cells to isometric screen space. It is deliberately DOM-free so the geometry
-// is directly unit-testable without a canvas or WebGPU device.
+// between two successive tick snapshots for smooth motion and describes the
+// scene as 3D boxes in grid/world space. The WebGPU layer turns each box into a
+// shaded cuboid under a fixed orthographic isometric camera (ADR-0007). It is
+// deliberately DOM-free so the geometry is directly unit-testable without a
+// canvas or WebGPU device.
 
 /** A robot's continuous position for a single interpolated frame. */
 export interface RobotFrame {
@@ -27,15 +29,23 @@ interface GridCell {
 }
 
 /**
- * A single quad to draw in screen space: a center, a half-size, and a color.
- * Both the topology floor markings and the robots reduce to these, so the
- * WebGPU layer stays a thin instanced drawer over a flat list of tiles.
+ * A single axis-aligned box to draw in world space. `cx`/`cy` are the box
+ * center on the ground plane in grid-cell units (fractional allowed for
+ * interpolated robots); `hx`/`hy` are its half-extents on that plane, again in
+ * cell units. `base` is the height of the box's underside above the ground and
+ * `height` its vertical extent, both in cell units. A flat floor marking is a
+ * box with `height` near zero; a robot or storage container is a real cuboid.
+ * The WebGPU layer expands each box into a shaded cube.
  */
-export interface SceneTile {
+export interface SceneBox {
     readonly cx: number;
     readonly cy: number;
     readonly hx: number;
     readonly hy: number;
+    /** Height of the box underside above the ground plane, in cell units. */
+    readonly base: number;
+    /** Vertical extent of the box, in cell units. */
+    readonly height: number;
     readonly color: Rgba;
 }
 
@@ -133,8 +143,9 @@ export function interpolateRobots(
 
 /**
  * Project a grid cell (gx, gy) to isometric screen space. The classic 2:1
- * isometric diamond: +x goes down-right, +y goes down-left, so the fixed
- * overhead/isometric camera (ADR-0007) keeps the whole warehouse legible.
+ * isometric diamond: +x goes down-right, +y goes down-left. This mirrors the
+ * ground-plane projection the WebGPU camera applies, and drives the HTML
+ * rule-label overlay so labels track the drawn robots (ADR-0007).
  *
  * @param gx grid column (may be fractional for interpolated positions)
  * @param gy grid row
@@ -150,10 +161,10 @@ export function projectIso(gx: number, gy: number, tile: number): ScreenPoint {
 
 /**
  * The screen placement of the scene: the tile half-width and the pixel offset
- * that centers the isometric grid in the canvas. Both the WebGPU draw path and
- * the debug label overlay derive positions from this single transform so they
- * stay pixel-aligned. Coordinates are in the same pixel space as the canvas
- * backing store the transform was computed for.
+ * that centers the isometric grid in the canvas. The HTML rule-label overlay
+ * derives positions from this transform so labels stay pixel-aligned with the
+ * WebGPU render. Coordinates are in the same pixel space as the canvas backing
+ * store the transform was computed for.
  */
 export interface SceneTransform {
     /** Tile half-width in pixels (same units as {@link projectIso}). */
@@ -172,8 +183,9 @@ interface SceneGrid {
 /**
  * Compute the scene transform that fits the whole isometric grid into a canvas
  * of the given pixel size and centers it. This is the single source of the
- * tile-size + centering math the renderer uses, so the debug overlay can place
- * HTML labels exactly over the robots the renderer draws.
+ * tile-size + centering math, so the debug overlay can place HTML labels exactly
+ * over the robots the renderer draws. The WebGPU camera consumes the same tile
+ * size (see {@link computeIsoCamera}) so the 3D render and the overlay align.
  *
  * @param grid the grid dimensions
  * @param width the target canvas width in pixels
@@ -193,6 +205,144 @@ export function computeSceneTransform(
         offsetX: width / 2 - center.sx,
         offsetY: height / 2 - center.sy,
     };
+}
+
+/**
+ * A column-major 4x4 matrix (16 floats), the layout WGSL `mat4x4<f32>` expects
+ * when uploaded via a uniform buffer.
+ */
+type Mat4 = readonly number[];
+
+/**
+ * The camera the WebGPU renderer uploads: a single view-projection matrix that
+ * maps world space (grid cells on the ground, height up in +z) to clip space
+ * under a fixed orthographic isometric view, plus the normalized light
+ * direction the shader uses to shade cube faces.
+ */
+export interface IsoCamera {
+    /** Column-major world -> clip view-projection matrix. */
+    readonly viewProj: Mat4;
+    /** Normalized light direction in world space (points from the light). */
+    readonly light: readonly [number, number, number];
+}
+
+/**
+ * Build the orthographic isometric camera for a canvas. World space places grid
+ * cell (x, y) on the ground plane and box height along +z (up). The camera
+ * keeps the classic 2:1 isometric look of the old 2D projection — a +x step
+ * goes down-right, a +y step down-left, and a unit of height lifts a box up the
+ * screen — but now as a true 3D orthographic projection so cuboids show three
+ * shaded faces and occlude one another via a depth buffer.
+ *
+ * The horizontal scale reuses {@link computeSceneTransform}'s tile size so the
+ * ground footprint matches the HTML label overlay pixel-for-pixel. Depth is
+ * mapped to clip z in [0, 1] with the far plane generous enough for the tallest
+ * stacks; nearer geometry (larger world x+y, or greater height) wins the depth
+ * test so front boxes occlude those behind.
+ *
+ * @param grid the grid dimensions (drives centering + depth range)
+ * @param width canvas backing width in pixels
+ * @param height canvas backing height in pixels
+ * @returns the world->clip matrix and light direction for the shader
+ */
+export function computeIsoCamera(
+    grid: SceneGrid,
+    width: number,
+    height: number,
+): IsoCamera {
+    const transform = computeSceneTransform(grid, width, height);
+    const tile = transform.tile;
+
+    // pixel -> clip scale (WebGPU clip space is [-1, 1]; +y is up in clip, so
+    // screen-down maps to clip-down via the negative sign on the y rows).
+    const sx = 2 / width;
+    const sy = 2 / height;
+
+    // screen-space offset (in pixels) that centers the grid, matching the 2D
+    // transform so the overlay lines up.
+    const ox = transform.offsetX;
+    const oy = transform.offsetY;
+
+    // one world unit of height lifts a box up the screen by this many pixels.
+    // half a tile per cell reads as the same slope as the 2:1 iso ground, so
+    // cube side faces meet the ground diamond cleanly.
+    const zLift = tile;
+
+    // depth: order boxes front-to-back by (worldX + worldY + height). Normalize
+    // into [0, 1] over the grid's diagonal plus headroom for the tallest stack.
+    const depthSpan = grid.width + grid.height + 8 || 1;
+    const dz = 1 / depthSpan;
+
+    // screen position for a world point (wx, wy, wz):
+    //   screenX = (wx - wy) * tile + ox
+    //   screenY = (wx + wy) * (tile / 2) - wz * zLift + oy
+    // clipX = screenX * sx - 1
+    // clipY = 1 - screenY * sy   (flip: screen-down is clip-down)
+    // clipZ = (wx + wy + wz) * dz  (front geometry -> larger z, wins depthCompare 'greater'... we use 'less', so invert)
+    //
+    // We want nearer (front, taller) geometry to occlude. With depthCompare
+    // "less" the smaller clipZ wins, so map front geometry to smaller z by
+    // subtracting from 1.
+    const half = tile / 2;
+
+    // column-major 4x4. Rows shown as comments for clarity.
+    // clipX = sx*tile*wx  - sx*tile*wy  + 0*wz  + (sx*ox - 1)
+    // clipY = -sy*half*wx - sy*half*wy  + sy*zLift*wz + (1 - sy*oy)
+    // clipZ = -dz*wx      - dz*wy       - dz*wz + 1
+    // clipW = 1
+    const m00 = sx * tile;
+    const m10 = -sx * tile;
+    const m30 = sx * ox - 1;
+
+    const m01 = -sy * half;
+    const m11 = -sy * half;
+    const m21 = sy * zLift;
+    const m31 = 1 - sy * oy;
+
+    const m02 = -dz;
+    const m12 = -dz;
+    const m22 = -dz;
+    const m32 = 1;
+
+    // column-major: [col0(x,y,z,w), col1, col2, col3]
+    const viewProj: number[] = [
+        m00,
+        m01,
+        m02,
+        0, // column 0 (multiplies wx)
+        m10,
+        m11,
+        m12,
+        0, // column 1 (multiplies wy)
+        0,
+        m21,
+        m22,
+        0, // column 2 (multiplies wz)
+        m30,
+        m31,
+        m32,
+        1, // column 3 (translation)
+    ];
+
+    // light from the upper-left-front so the top face is brightest, the
+    // down-right (+x) face is mid, and the down-left (+y) face is darkest —
+    // the classic three-tone isometric read.
+    const light = normalize3(-0.5, -0.4, 1);
+
+    return { viewProj, light };
+}
+
+/** Normalize a 3-vector; returns +z if given the zero vector. */
+function normalize3(
+    x: number,
+    y: number,
+    z: number,
+): readonly [number, number, number] {
+    const len = Math.hypot(x, y, z);
+    if (len === 0) {
+        return [0, 0, 1];
+    }
+    return [x / len, y / len, z / len];
 }
 
 /** A robot's screen-space label anchor (debug overlay). */
@@ -248,7 +398,7 @@ const STORAGE_RGBA: Rgba = [0.34, 0.36, 0.44, 1];
 
 /**
  * The scene's dominant dark background/floor tone (mirrors the grid-footprint
- * backing in {@link WebGpuSimRenderer}). Used as the inner-quad color of an
+ * backing in {@link buildFootprintBox}). Used as the inner-quad color of an
  * order's faked outline so the colored frame reads as hollow against the scene.
  */
 const BACKDROP_RGBA: Rgba = [0.16, 0.18, 0.24, 1];
@@ -266,7 +416,19 @@ const PATHABLE_RGBA: Rgba = [0.2, 0.22, 0.29, 1];
  */
 const PATHABLE_INSET = 0.9;
 
-/** The topology inputs {@link buildTopologyTiles} projects into scene tiles. */
+/**
+ * Tiny vertical extent (in cell units) for a "flat" floor marking. Kept just
+ * above zero so a marking reads as a slab sitting on the ground rather than a
+ * degenerate zero-height face that would z-fight with the footprint.
+ */
+const FLOOR_HEIGHT = 0.04;
+
+/** Height (in cells) of a storage container block: a solid, obvious obstacle. */
+const STORAGE_BLOCK_HEIGHT = 0.7;
+/** Height (in cells) of a robot body cuboid. */
+const ROBOT_BODY_HEIGHT = 0.4;
+
+/** The topology inputs {@link buildTopologyBoxes} projects into scene boxes. */
 export interface Topology {
     readonly inputSlot: GridCell;
     readonly dropoff: readonly GridCell[];
@@ -282,7 +444,7 @@ export interface Topology {
     readonly inbound: readonly { readonly color: string }[];
     /**
      * Pending fulfillment orders, oldest first (by order id). Rendered as a
-     * hollow (outlined) stack near the dropoff zone by {@link buildOrderTiles} —
+     * hollow (outlined) stack near the dropoff zone by {@link buildOrderBoxes} —
      * presence only, so only the color and claimed flag are needed here.
      */
     readonly orders: readonly {
@@ -311,7 +473,7 @@ export function batteryFillRgba(battery: number): Rgba {
 }
 
 /**
- * Grid dimensions for {@link buildPathableTiles} (mirrors the wire `GridDims`,
+ * Grid dimensions for {@link buildPathableBoxes} (mirrors the wire `GridDims`,
  * kept local so this module stays DOM- and protocol-free).
  */
 export interface PathableGrid {
@@ -320,145 +482,160 @@ export interface PathableGrid {
 }
 
 /**
- * Project every pathable (walkable) grid cell into a subtle, distinct floor
- * diamond. A cell is pathable when no storage container occupies it — storage
- * blocks are the impassable obstacles A* routes around, so every other cell is
- * traversable, including the input/dropoff/charger markings drawn on top. Each
- * diamond is inset ({@link PATHABLE_INSET}) so the darker footprint shows
- * through as thin gaps, letting an observer read the set of routes as separated
- * units. Drawn before the topology markings so those stay legible on top. Pure
- * so the geometry is unit-testable without a canvas.
+ * The grid footprint: one large flat slab spanning the whole grid, a dim
+ * backing the pathable cells and topology sit on top of. Centered on the grid,
+ * sized to cover every cell.
+ *
+ * @param grid the grid dimensions
+ * @returns a single ground slab box
+ */
+export function buildFootprintBox(grid: PathableGrid): SceneBox {
+    return {
+        cx: (grid.width - 1) / 2,
+        cy: (grid.height - 1) / 2,
+        hx: grid.width / 2 + 0.5,
+        hy: grid.height / 2 + 0.5,
+        base: -FLOOR_HEIGHT,
+        height: FLOOR_HEIGHT,
+        color: BACKDROP_RGBA,
+    };
+}
+
+/**
+ * Project every pathable (walkable) grid cell into a subtle floor slab. A cell
+ * is pathable when no storage container occupies it — storage blocks are the
+ * impassable obstacles A* routes around, so every other cell is traversable,
+ * including the input/dropoff/charger markings drawn on top. Each slab is inset
+ * ({@link PATHABLE_INSET}) so the darker footprint shows through as thin gaps,
+ * letting an observer read the set of routes as separated units. Pure so the
+ * geometry is unit-testable without a canvas.
  *
  * @param grid the grid dimensions
  * @param storage the storage containers (the impassable cells to exclude)
- * @param tile the half-width of a tile in screen units (same as {@link projectIso})
- * @returns one subtle floor diamond per pathable cell
+ * @returns one subtle floor slab per pathable cell
  */
-export function buildPathableTiles(
+export function buildPathableBoxes(
     grid: PathableGrid,
     storage: readonly { readonly x: number; readonly y: number }[],
-    tile: number,
-): SceneTile[] {
+): SceneBox[] {
     const blocked = new Set<string>();
     for (const cell of storage) {
         blocked.add(`${cell.x},${cell.y}`);
     }
 
-    const tiles: SceneTile[] = [];
+    const boxes: SceneBox[] = [];
     for (let y = 0; y < grid.height; y++) {
         for (let x = 0; x < grid.width; x++) {
             if (blocked.has(`${x},${y}`)) {
                 continue;
             }
-            const p = projectIso(x, y, tile);
-            tiles.push({
-                cx: p.sx,
-                cy: p.sy,
-                hx: tile * PATHABLE_INSET,
-                hy: (tile / 2) * PATHABLE_INSET,
+            boxes.push({
+                cx: x,
+                cy: y,
+                hx: 0.5 * PATHABLE_INSET,
+                hy: 0.5 * PATHABLE_INSET,
+                base: 0,
+                height: FLOOR_HEIGHT,
                 color: PATHABLE_RGBA,
             });
         }
     }
-    return tiles;
+    return boxes;
 }
 
 /**
- * Project the fixed I/O topology into scene tiles in draw order: the input slot
- * and each dropoff cell as flat floor-marking diamonds first, then the storage
- * containers as raised blocks on top (they read as the obstacles A* routes
- * around). All geometry is derived here so it is unit-testable without a canvas;
- * the WebGPU layer just uploads the returned tiles.
+ * Project the fixed I/O topology into scene boxes in draw order: the input slot
+ * and each dropoff cell as flat floor slabs, chargers as slightly-inset slabs,
+ * the inbound queue as a rising stack of small item cubes over the input slot,
+ * and the storage containers as raised solid blocks (the obstacles A* routes
+ * around) with any stored item stacked as cubes on top. All geometry is derived
+ * here so it is unit-testable without a canvas.
  *
- * @param topology the fixed input slot, dropoff cells, and storage containers
- * @param tile the half-width of a tile in screen units (same as {@link projectIso})
- * @returns scene tiles, floor markings before storage blocks
+ * @param topology the fixed input slot, dropoff cells, chargers, inbound, storage
+ * @returns scene boxes, floor markings before raised blocks
  */
-export function buildTopologyTiles(
-    topology: Topology,
-    tile: number,
-): SceneTile[] {
-    const tiles: SceneTile[] = [];
+export function buildTopologyBoxes(topology: Topology): SceneBox[] {
+    const boxes: SceneBox[] = [];
 
-    // input slot + dropoff cells: flat floor diamonds, sized to fill a cell.
-    const input = projectIso(topology.inputSlot.x, topology.inputSlot.y, tile);
-    tiles.push({
-        cx: input.sx,
-        cy: input.sy,
-        hx: tile,
-        hy: tile / 2,
+    // input slot + dropoff cells: flat floor slabs filling a cell.
+    boxes.push({
+        cx: topology.inputSlot.x,
+        cy: topology.inputSlot.y,
+        hx: 0.5,
+        hy: 0.5,
+        base: 0,
+        height: FLOOR_HEIGHT,
         color: INPUT_SLOT_RGBA,
     });
     for (const cell of topology.dropoff) {
-        const p = projectIso(cell.x, cell.y, tile);
-        tiles.push({
-            cx: p.sx,
-            cy: p.sy,
-            hx: tile,
-            hy: tile / 2,
+        boxes.push({
+            cx: cell.x,
+            cy: cell.y,
+            hx: 0.5,
+            hy: 0.5,
+            base: 0,
+            height: FLOOR_HEIGHT,
             color: DROPOFF_RGBA,
         });
     }
 
-    // charger cells: flat floor diamonds, drawn a touch smaller than the cell so
-    // a robot sitting on one (drawn later, on top) still reads over the marking.
+    // charger cells: flat slabs a touch smaller than the cell so a robot sitting
+    // on one (drawn later, taller) still reads over the marking.
     for (const charger of topology.chargers) {
-        const p = projectIso(charger.x, charger.y, tile);
-        tiles.push({
-            cx: p.sx,
-            cy: p.sy,
-            hx: tile * 0.85,
-            hy: (tile / 2) * 0.85,
+        boxes.push({
+            cx: charger.x,
+            cy: charger.y,
+            hx: 0.5 * 0.85,
+            hy: 0.5 * 0.85,
+            base: 0,
+            height: FLOOR_HEIGHT,
             color: CHARGER_RGBA,
         });
     }
 
-    // inbound queue: a vertical stack of small item-colored markers rising above
-    // the input slot, oldest at the bottom, so a growing put-away backlog is
-    // visible right where items arrive.
-    const inputPoint = projectIso(
-        topology.inputSlot.x,
-        topology.inputSlot.y,
-        tile,
-    );
+    // inbound queue: a vertical stack of small item cubes rising above the input
+    // slot, oldest at the bottom, so a growing put-away backlog is visible right
+    // where items arrive.
     for (let i = 0; i < topology.inbound.length; i++) {
         const item = topology.inbound[i];
-        tiles.push({
-            cx: inputPoint.sx,
-            cy: inputPoint.sy - tile * (0.5 + i * 0.4),
-            hx: tile * 0.28,
-            hy: tile * 0.16,
+        boxes.push({
+            cx: topology.inputSlot.x,
+            cy: topology.inputSlot.y,
+            hx: 0.16,
+            hy: 0.16,
+            base: 0.1 + i * 0.3,
+            height: 0.24,
             color: itemColorRgba(item?.color),
         });
     }
 
-    // storage containers: raised blocks, drawn a touch smaller and lifted up
-    // the screen so they read as solid obstacles above the floor. When a
-    // container holds stock, an item-colored marker sits on top of the block so
-    // stored inventory is visible at a glance (one item per container for now).
+    // storage containers: raised solid blocks. When a container holds stock, an
+    // item-colored cube sits on top of the block so stored inventory is visible.
     for (const container of topology.storage) {
-        const p = projectIso(container.x, container.y, tile);
-        const blockCy = p.sy - tile * 0.35;
-        tiles.push({
-            cx: p.sx,
-            cy: blockCy,
-            hx: tile * 0.8,
-            hy: tile * 0.75,
+        boxes.push({
+            cx: container.x,
+            cy: container.y,
+            hx: 0.42,
+            hy: 0.42,
+            base: 0,
+            height: STORAGE_BLOCK_HEIGHT,
             color: STORAGE_RGBA,
         });
         const stored = container.items ?? [];
         for (let i = 0; i < stored.length; i++) {
-            tiles.push({
-                cx: p.sx,
-                cy: blockCy - tile * (0.55 + i * 0.4),
-                hx: tile * 0.4,
-                hy: tile * 0.24,
+            boxes.push({
+                cx: container.x,
+                cy: container.y,
+                hx: 0.24,
+                hy: 0.24,
+                base: STORAGE_BLOCK_HEIGHT + 0.05 + i * 0.32,
+                height: 0.26,
                 color: itemColorRgba(stored[i]),
             });
         }
     }
 
-    return tiles;
+    return boxes;
 }
 
 /**
@@ -467,118 +644,101 @@ export function buildTopologyTiles(
  * the rest. Named so it stays tunable next to the inbound-stack conventions.
  */
 const ORDERS_CAP = 8;
-/** Vertical spacing (in tiles) between successive order markers in the stack. */
-const ORDERS_STACK_SPACING = 0.4;
-/** Screen offset (in tiles) of the first order marker above the dropoff centroid. */
-const ORDERS_STACK_BASE = 0.5;
-/** Outer (item-colored) half-width of an order marker, in tiles. */
-const ORDER_OUTER_HX = 0.34;
-/** Outer (item-colored) half-height of an order marker, in tiles. */
-const ORDER_OUTER_HY = 0.2;
+/** Vertical spacing (in cells) between successive order markers in the stack. */
+const ORDERS_STACK_SPACING = 0.3;
+/** Height (in cells) of the first order marker above the dropoff floor. */
+const ORDERS_STACK_BASE = 0.2;
+/** Item-colored half-extent of an order marker cube, in cells. */
+const ORDER_MARKER_HALF = 0.24;
+/** Vertical extent of an unclaimed order marker cube, in cells. */
+const ORDER_UNCLAIMED_HEIGHT = 0.26;
 /**
- * Inner-hole size as a fraction of the outer marker. A larger hole leaves a
- * thinner frame; unclaimed orders show the thin frame (bigger hole), claimed
- * orders a thicker frame (smaller hole) so they read as closer to done.
+ * Vertical extent of a claimed order marker. A claimed order draws as a shorter,
+ * flatter puck than the tall unclaimed cube, so a robot having picked it up reads
+ * as "settling toward done" without needing a hollow-outline trick that a solid
+ * cube can't show.
  */
-const ORDER_HOLE_UNCLAIMED = 0.7;
-const ORDER_HOLE_CLAIMED = 0.4;
-/** Dim neutral tone for the three overflow dot-quads (reads as "and more"). */
+const ORDER_CLAIMED_HEIGHT = 0.1;
+/** Dim neutral tone for the three overflow dot-cubes (reads as "and more"). */
 const ORDER_OVERFLOW_RGBA: Rgba = [0.5, 0.5, 0.55, 1];
-/** Half-size (in tiles) of each overflow dot-quad. */
+/** Half-extent (in cells) of each overflow dot-cube. */
 const ORDER_OVERFLOW_DOT_HALF = 0.08;
-/** Horizontal spacing (in tiles) between the three overflow dots. */
+/** Horizontal spacing (in cells) between the three overflow dots. */
 const ORDER_OVERFLOW_DOT_SPACING = 0.28;
 
 /**
- * Build the scene tiles for the pending-order stack: a vertical column of hollow
- * (outlined) markers anchored at the dropoff centroid, rising up the screen with
- * the oldest at the bottom. The renderer has no stroke/outline primitive, so
- * each order is faked with two stacked quads — a full item-colored quad and a
- * smaller backdrop-colored quad on top, leaving a colored frame. Unclaimed
- * orders get a thin frame (larger hole), claimed orders a thicker frame, so the
- * two states read apart. At most {@link ORDERS_CAP} markers draw (the oldest);
- * if more orders exist, three dim overflow dots sit above the stack. When the
- * dropoff zone is empty no centroid exists, so nothing is emitted (avoids NaN).
- *
- * This stack is appended AFTER the robot tiles in the renderer so it stays
- * legible even when a robot stands in the dropoff zone — unlike the inbound
- * stack, which draws under the robots.
+ * Build the scene boxes for the pending-order stack: a vertical column of
+ * item-colored marker cubes anchored at the dropoff centroid, rising upward with
+ * the oldest at the bottom. An unclaimed order is a tall cube; a claimed order is
+ * a shorter, flatter puck, so a robot having picked it up reads as "settling
+ * toward done". At most {@link ORDERS_CAP} markers draw (the oldest); if more
+ * orders exist, three dim overflow dots sit above the stack. When the dropoff
+ * zone is empty no centroid exists, so nothing is emitted (avoids NaN).
  *
  * @param topology the topology, whose `dropoff` cells anchor the stack and whose
  *   `orders` supply the markers (oldest first)
- * @param tile the half-width of a tile in screen units (same as {@link projectIso})
- * @returns scene tiles for the order stack, empty when dropoff or orders is empty
+ * @returns scene boxes for the order stack, empty when dropoff or orders is empty
  */
-export function buildOrderTiles(topology: Topology, tile: number): SceneTile[] {
+export function buildOrderBoxes(topology: Topology): SceneBox[] {
     // empty-dropoff guard: no cells means no centroid; dividing by zero would
-    // push NaN positions into projectIso, so emit nothing.
+    // push NaN positions into the geometry, so emit nothing.
     if (topology.dropoff.length === 0) {
         return [];
     }
 
-    // anchor at the centroid (mean) of the dropoff cells, projected to screen.
+    // anchor at the centroid (mean) of the dropoff cells.
     let sumX = 0;
     let sumY = 0;
     for (const cell of topology.dropoff) {
         sumX += cell.x;
         sumY += cell.y;
     }
-    const anchor = projectIso(
-        sumX / topology.dropoff.length,
-        sumY / topology.dropoff.length,
-        tile,
-    );
+    const ax = sumX / topology.dropoff.length;
+    const ay = sumY / topology.dropoff.length;
 
-    const tiles: SceneTile[] = [];
+    const boxes: SceneBox[] = [];
 
     // keep only the oldest ORDERS_CAP (orders arrive oldest-first) so a backlog
     // stays bounded; the overflow is signaled separately below.
     const shown = topology.orders.slice(0, ORDERS_CAP);
     for (let i = 0; i < shown.length; i++) {
         const order = shown[i]!;
-        const cy =
-            anchor.sy - tile * (ORDERS_STACK_BASE + i * ORDERS_STACK_SPACING);
-        // outer item-colored quad ...
-        tiles.push({
-            cx: anchor.sx,
-            cy,
-            hx: tile * ORDER_OUTER_HX,
-            hy: tile * ORDER_OUTER_HY,
+        const base = ORDERS_STACK_BASE + i * ORDERS_STACK_SPACING;
+        const height = order.claimed
+            ? ORDER_CLAIMED_HEIGHT
+            : ORDER_UNCLAIMED_HEIGHT;
+        boxes.push({
+            cx: ax,
+            cy: ay,
+            hx: ORDER_MARKER_HALF,
+            hy: ORDER_MARKER_HALF,
+            base,
+            height,
             color: itemColorRgba(order.color),
-        });
-        // ... then a smaller backdrop-colored quad on top, leaving a frame. The
-        // claimed state shrinks the hole so the frame reads thicker.
-        const hole = order.claimed ? ORDER_HOLE_CLAIMED : ORDER_HOLE_UNCLAIMED;
-        tiles.push({
-            cx: anchor.sx,
-            cy,
-            hx: tile * ORDER_OUTER_HX * hole,
-            hy: tile * ORDER_OUTER_HY * hole,
-            color: BACKDROP_RGBA,
         });
     }
 
     // overflow indicator: three dim dots in a row above the capped stack, a
     // text-free "and more below". Only when the backlog exceeds the cap.
     if (topology.orders.length > ORDERS_CAP) {
-        const cy =
-            anchor.sy -
-            tile * (ORDERS_STACK_BASE + ORDERS_CAP * ORDERS_STACK_SPACING);
+        const base = ORDERS_STACK_BASE + ORDERS_CAP * ORDERS_STACK_SPACING;
         for (let d = -1; d <= 1; d++) {
-            tiles.push({
-                cx: anchor.sx + d * tile * ORDER_OVERFLOW_DOT_SPACING,
-                cy,
-                hx: tile * ORDER_OVERFLOW_DOT_HALF,
-                hy: tile * ORDER_OVERFLOW_DOT_HALF,
+            boxes.push({
+                cx: ax + d * ORDER_OVERFLOW_DOT_SPACING,
+                cy: ay,
+                hx: ORDER_OVERFLOW_DOT_HALF,
+                hy: ORDER_OVERFLOW_DOT_HALF,
+                base,
+                height: ORDER_OVERFLOW_DOT_HALF * 2,
                 color: ORDER_OVERFLOW_RGBA,
             });
         }
     }
 
-    return tiles;
+    return boxes;
 }
 
-/** The per-robot view a frame carries into {@link buildRobotTiles}. */
+/** The per-robot view a frame carries into {@link buildRobotBoxes}. */
 export interface RobotView extends RobotFrame {
     readonly activity: string;
     readonly battery: number;
@@ -593,43 +753,42 @@ const CARRYING_ACTIVITIES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Build the scene tiles for the robots, on top of the floor: each robot is a
- * diamond in its stable palette color (dark grey when dead), a carried-item
- * marker for both the fulfillment (`toDropoff`) and put-away (`toStore`) flows,
+ * Build the scene boxes for the robots, on top of the floor: each robot is a
+ * cuboid body in its stable palette color (dark grey when dead), a carried-item
+ * cube for both the fulfillment (`toDropoff`) and put-away (`toStore`) flows,
  * and a battery bar hovering above whose fill length + color track its charge.
  * Pure so the geometry is unit-testable without a WebGPU device.
  *
  * @param robots the interpolated robot frames with activity + battery
- * @param tile the half-width of a tile in screen units
- * @returns scene tiles: body, optional carried marker, and battery bar per robot
+ * @returns scene boxes: body, optional carried cube, and battery bar per robot
  */
-export function buildRobotTiles(
-    robots: readonly RobotView[],
-    tile: number,
-): SceneTile[] {
-    const tiles: SceneTile[] = [];
+export function buildRobotBoxes(robots: readonly RobotView[]): SceneBox[] {
+    const boxes: SceneBox[] = [];
     for (const robot of robots) {
-        const p = projectIso(robot.x, robot.y, tile);
         const dead = robot.activity === "dead";
         const body = dead
             ? DEAD_ROBOT_RGBA
             : (ROBOT_RGBA[robot.id % ROBOT_RGBA.length] ?? FALLBACK_ITEM_RGBA);
-        tiles.push({
-            cx: p.sx,
-            cy: p.sy,
-            hx: tile * 0.9,
-            hy: tile * 0.55,
+        boxes.push({
+            cx: robot.x,
+            cy: robot.y,
+            hx: 0.4,
+            hy: 0.4,
+            base: 0,
+            height: ROBOT_BODY_HEIGHT,
             color: body,
         });
 
-        // carried-item marker: a small dot on the robot for either flow. A white
-        // dot still signals "carrying" when the item color is unknown.
+        // carried-item cube: a small cube on top of the robot for either flow. A
+        // white cube still signals "carrying" when the item color is unknown.
         if (CARRYING_ACTIVITIES.has(robot.activity)) {
-            tiles.push({
-                cx: p.sx,
-                cy: p.sy - tile * 0.15,
-                hx: tile * 0.3,
-                hy: tile * 0.18,
+            boxes.push({
+                cx: robot.x,
+                cy: robot.y,
+                hx: 0.18,
+                hy: 0.18,
+                base: ROBOT_BODY_HEIGHT + 0.02,
+                height: 0.2,
                 color:
                     robot.carrying === undefined
                         ? [1, 1, 1, 1]
@@ -639,28 +798,35 @@ export function buildRobotTiles(
 
         // battery bar: a dim full-width track with a fill proportional to charge,
         // floating just above the robot. Dead robots (battery 0) show an empty
-        // track — the depleted state made obvious.
-        const barHalfW = tile * 0.5;
-        const barHalfH = tile * 0.08;
-        const barCy = p.sy - tile * 0.7;
-        tiles.push({
-            cx: p.sx,
-            cy: barCy,
+        // track — the depleted state made obvious. Drawn as thin flat plates so
+        // they read as a gauge, not a solid block.
+        const barHalfW = 0.4;
+        const barBase = ROBOT_BODY_HEIGHT + 0.35;
+        boxes.push({
+            cx: robot.x,
+            cy: robot.y,
             hx: barHalfW,
-            hy: barHalfH,
+            hy: 0.06,
+            base: barBase,
+            height: 0.06,
             color: BATTERY_TRACK_RGBA,
         });
         const fill = clamp01(robot.battery / 100);
         if (fill > 0) {
             const fillHalfW = barHalfW * fill;
-            tiles.push({
-                cx: p.sx - (barHalfW - fillHalfW),
-                cy: barCy,
+            // anchor the fill at the track's -x end so it grows toward +x as the
+            // charge rises (a shrinking gauge on the -x side reads as depletion).
+            const shift = barHalfW - fillHalfW;
+            boxes.push({
+                cx: robot.x - shift,
+                cy: robot.y,
                 hx: fillHalfW,
-                hy: barHalfH,
+                hy: 0.06,
+                base: barBase + 0.01,
+                height: 0.06,
                 color: batteryFillRgba(robot.battery),
             });
         }
     }
-    return tiles;
+    return boxes;
 }
