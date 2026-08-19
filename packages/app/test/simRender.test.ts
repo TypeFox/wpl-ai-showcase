@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
     batteryFillRgba,
+    buildOrderTiles,
     buildPathableTiles,
     buildRobotTiles,
     buildTopologyTiles,
@@ -124,6 +125,7 @@ describe("buildTopologyTiles", () => {
         storage: [{ x: 3, y: 3 }],
         chargers: [{ x: 4, y: 6 }],
         inbound: [{ color: "red" }, { color: "blue" }],
+        orders: [],
     };
 
     test("emits one tile per input/dropoff/charger cell, inbound item, and storage block", () => {
@@ -202,6 +204,118 @@ describe("buildTopologyTiles", () => {
     test("scales tile geometry linearly with the tile size", () => {
         const a = buildTopologyTiles(topology, 10);
         const b = buildTopologyTiles(topology, 20);
+        expect(b[0]?.cx).toBeCloseTo((a[0]?.cx ?? 0) * 2);
+        expect(b[0]?.hx).toBeCloseTo((a[0]?.hx ?? 0) * 2);
+    });
+});
+
+describe("buildOrderTiles", () => {
+    // a base topology whose dropoff cells give the stack an anchor; orders are
+    // overridden per test.
+    const base = {
+        inputSlot: { x: 2, y: 0 },
+        dropoff: [
+            { x: 0, y: 5 },
+            { x: 2, y: 5 },
+        ],
+        storage: [],
+        chargers: [],
+        inbound: [],
+        orders: [] as readonly { color: string; claimed: boolean }[],
+    };
+
+    const order = (color: string, claimed: boolean) => ({ color, claimed });
+
+    test("emits nothing when the dropoff zone is empty (no NaN)", () => {
+        const tiles = buildOrderTiles(
+            { ...base, dropoff: [], orders: [order("red", false)] },
+            10,
+        );
+        expect(tiles).toHaveLength(0);
+    });
+
+    test("emits nothing when there are no orders", () => {
+        expect(buildOrderTiles(base, 10)).toHaveLength(0);
+    });
+
+    test("anchors the stack at the dropoff centroid", () => {
+        const tiles = buildOrderTiles(
+            { ...base, orders: [order("red", false)] },
+            10,
+        );
+        // centroid of (0,5) and (2,5) is (1,5).
+        const centroid = projectIso(1, 5, 10);
+        // both quads share the anchor's x, sitting above it (smaller sy).
+        expect(tiles[0]?.cx).toBeCloseTo(centroid.sx);
+        expect(tiles[0]!.cy).toBeLessThan(centroid.sy);
+    });
+
+    test("emits two quads (outer + inner) per order, oldest lowest", () => {
+        const tiles = buildOrderTiles(
+            {
+                ...base,
+                orders: [order("red", false), order("blue", false)],
+            },
+            10,
+        );
+        // 2 orders * 2 quads = 4.
+        expect(tiles).toHaveLength(4);
+        // outer quad tinted by item color; inner quad is the backdrop tone.
+        expect(tiles[0]?.color).toEqual(itemColorRgba("red"));
+        expect(tiles[1]?.color).not.toEqual(itemColorRgba("red"));
+        // inner quad shares the outer's center but is smaller.
+        expect(tiles[1]?.cx).toBeCloseTo(tiles[0]!.cx);
+        expect(tiles[1]?.cy).toBeCloseTo(tiles[0]!.cy);
+        expect(tiles[1]!.hx).toBeLessThan(tiles[0]!.hx);
+        // the second order stacks higher (smaller sy) than the first.
+        expect(tiles[2]!.cy).toBeLessThan(tiles[0]!.cy);
+    });
+
+    test("a claimed order has a smaller inner hole than an unclaimed one", () => {
+        const unclaimed = buildOrderTiles(
+            { ...base, orders: [order("red", false)] },
+            10,
+        );
+        const claimed = buildOrderTiles(
+            { ...base, orders: [order("red", true)] },
+            10,
+        );
+        // the inner (backdrop) quad is the second tile of each single order.
+        expect(claimed[1]!.hx).toBeLessThan(unclaimed[1]!.hx);
+        expect(claimed[1]!.hy).toBeLessThan(unclaimed[1]!.hy);
+    });
+
+    test("caps at the oldest 8 and adds three overflow dots when more exist", () => {
+        const orders = Array.from({ length: 11 }, (_, i) =>
+            order(i % 2 === 0 ? "red" : "blue", false),
+        );
+        const tiles = buildOrderTiles({ ...base, orders }, 10);
+        // the three overflow dots are square (hx === hy) and share a color; the
+        // outline quads are non-square markers.
+        const dots = tiles.filter((t) => Math.abs(t.hx - t.hy) < 1e-9);
+        expect(dots).toHaveLength(3);
+        // 8 orders * 2 quads + 3 dots = 19 tiles total.
+        expect(tiles).toHaveLength(8 * 2 + 3);
+    });
+
+    test("no overflow dots when orders exactly fill the cap", () => {
+        const orders = Array.from({ length: 8 }, () => order("red", false));
+        const tiles = buildOrderTiles({ ...base, orders }, 10);
+        // 8 orders * 2 quads, no dots.
+        expect(tiles).toHaveLength(16);
+        const dots = tiles.filter((t) => Math.abs(t.hx - t.hy) < 1e-9);
+        expect(dots).toHaveLength(0);
+    });
+
+    test("scales geometry linearly with the tile size", () => {
+        const a = buildOrderTiles(
+            { ...base, orders: [order("red", false)] },
+            10,
+        );
+        const b = buildOrderTiles(
+            { ...base, orders: [order("red", false)] },
+            20,
+        );
         expect(b[0]?.cx).toBeCloseTo((a[0]?.cx ?? 0) * 2);
         expect(b[0]?.hx).toBeCloseTo((a[0]?.hx ?? 0) * 2);
     });

@@ -156,6 +156,13 @@ const DROPOFF_RGBA: Rgba = [0.5, 0.35, 0.2, 1];
 const STORAGE_RGBA: Rgba = [0.34, 0.36, 0.44, 1];
 
 /**
+ * The scene's dominant dark background/floor tone (mirrors the grid-footprint
+ * backing in {@link WebGpuSimRenderer}). Used as the inner-quad color of an
+ * order's faked outline so the colored frame reads as hollow against the scene.
+ */
+const BACKDROP_RGBA: Rgba = [0.16, 0.18, 0.24, 1];
+
+/**
  * Fill color for a pathable (walkable) floor cell. Sits just barely above the
  * grid-footprint backing ([0.16, 0.18, 0.24]) so each cell reads as a distinct
  * unit without competing with the topology markings or robots drawn over it.
@@ -182,6 +189,15 @@ export interface Topology {
     readonly chargers: readonly GridCell[];
     /** Inbound items queued at the input slot, in arrival order (Sim 2b). */
     readonly inbound: readonly { readonly color: string }[];
+    /**
+     * Pending fulfillment orders, oldest first (by order id). Rendered as a
+     * hollow (outlined) stack near the dropoff zone by {@link buildOrderTiles} —
+     * presence only, so only the color and claimed flag are needed here.
+     */
+    readonly orders: readonly {
+        readonly color: string;
+        readonly claimed: boolean;
+    }[];
 }
 
 /**
@@ -347,6 +363,123 @@ export function buildTopologyTiles(
                 hx: tile * 0.4,
                 hy: tile * 0.24,
                 color: itemColorRgba(stored[i]),
+            });
+        }
+    }
+
+    return tiles;
+}
+
+/**
+ * Maximum pending orders drawn in the stack. Beyond this the oldest
+ * {@link ORDERS_CAP} are kept (at the bottom) and an overflow indicator marks
+ * the rest. Named so it stays tunable next to the inbound-stack conventions.
+ */
+const ORDERS_CAP = 8;
+/** Vertical spacing (in tiles) between successive order markers in the stack. */
+const ORDERS_STACK_SPACING = 0.4;
+/** Screen offset (in tiles) of the first order marker above the dropoff centroid. */
+const ORDERS_STACK_BASE = 0.5;
+/** Outer (item-colored) half-width of an order marker, in tiles. */
+const ORDER_OUTER_HX = 0.34;
+/** Outer (item-colored) half-height of an order marker, in tiles. */
+const ORDER_OUTER_HY = 0.2;
+/**
+ * Inner-hole size as a fraction of the outer marker. A larger hole leaves a
+ * thinner frame; unclaimed orders show the thin frame (bigger hole), claimed
+ * orders a thicker frame (smaller hole) so they read as closer to done.
+ */
+const ORDER_HOLE_UNCLAIMED = 0.7;
+const ORDER_HOLE_CLAIMED = 0.4;
+/** Dim neutral tone for the three overflow dot-quads (reads as "and more"). */
+const ORDER_OVERFLOW_RGBA: Rgba = [0.5, 0.5, 0.55, 1];
+/** Half-size (in tiles) of each overflow dot-quad. */
+const ORDER_OVERFLOW_DOT_HALF = 0.08;
+/** Horizontal spacing (in tiles) between the three overflow dots. */
+const ORDER_OVERFLOW_DOT_SPACING = 0.28;
+
+/**
+ * Build the scene tiles for the pending-order stack: a vertical column of hollow
+ * (outlined) markers anchored at the dropoff centroid, rising up the screen with
+ * the oldest at the bottom. The renderer has no stroke/outline primitive, so
+ * each order is faked with two stacked quads — a full item-colored quad and a
+ * smaller backdrop-colored quad on top, leaving a colored frame. Unclaimed
+ * orders get a thin frame (larger hole), claimed orders a thicker frame, so the
+ * two states read apart. At most {@link ORDERS_CAP} markers draw (the oldest);
+ * if more orders exist, three dim overflow dots sit above the stack. When the
+ * dropoff zone is empty no centroid exists, so nothing is emitted (avoids NaN).
+ *
+ * This stack is appended AFTER the robot tiles in the renderer so it stays
+ * legible even when a robot stands in the dropoff zone — unlike the inbound
+ * stack, which draws under the robots.
+ *
+ * @param topology the topology, whose `dropoff` cells anchor the stack and whose
+ *   `orders` supply the markers (oldest first)
+ * @param tile the half-width of a tile in screen units (same as {@link projectIso})
+ * @returns scene tiles for the order stack, empty when dropoff or orders is empty
+ */
+export function buildOrderTiles(topology: Topology, tile: number): SceneTile[] {
+    // empty-dropoff guard: no cells means no centroid; dividing by zero would
+    // push NaN positions into projectIso, so emit nothing.
+    if (topology.dropoff.length === 0) {
+        return [];
+    }
+
+    // anchor at the centroid (mean) of the dropoff cells, projected to screen.
+    let sumX = 0;
+    let sumY = 0;
+    for (const cell of topology.dropoff) {
+        sumX += cell.x;
+        sumY += cell.y;
+    }
+    const anchor = projectIso(
+        sumX / topology.dropoff.length,
+        sumY / topology.dropoff.length,
+        tile,
+    );
+
+    const tiles: SceneTile[] = [];
+
+    // keep only the oldest ORDERS_CAP (orders arrive oldest-first) so a backlog
+    // stays bounded; the overflow is signaled separately below.
+    const shown = topology.orders.slice(0, ORDERS_CAP);
+    for (let i = 0; i < shown.length; i++) {
+        const order = shown[i]!;
+        const cy =
+            anchor.sy - tile * (ORDERS_STACK_BASE + i * ORDERS_STACK_SPACING);
+        // outer item-colored quad ...
+        tiles.push({
+            cx: anchor.sx,
+            cy,
+            hx: tile * ORDER_OUTER_HX,
+            hy: tile * ORDER_OUTER_HY,
+            color: itemColorRgba(order.color),
+        });
+        // ... then a smaller backdrop-colored quad on top, leaving a frame. The
+        // claimed state shrinks the hole so the frame reads thicker.
+        const hole = order.claimed ? ORDER_HOLE_CLAIMED : ORDER_HOLE_UNCLAIMED;
+        tiles.push({
+            cx: anchor.sx,
+            cy,
+            hx: tile * ORDER_OUTER_HX * hole,
+            hy: tile * ORDER_OUTER_HY * hole,
+            color: BACKDROP_RGBA,
+        });
+    }
+
+    // overflow indicator: three dim dots in a row above the capped stack, a
+    // text-free "and more below". Only when the backlog exceeds the cap.
+    if (topology.orders.length > ORDERS_CAP) {
+        const cy =
+            anchor.sy -
+            tile * (ORDERS_STACK_BASE + ORDERS_CAP * ORDERS_STACK_SPACING);
+        for (let d = -1; d <= 1; d++) {
+            tiles.push({
+                cx: anchor.sx + d * tile * ORDER_OVERFLOW_DOT_SPACING,
+                cy,
+                hx: tile * ORDER_OVERFLOW_DOT_HALF,
+                hy: tile * ORDER_OVERFLOW_DOT_HALF,
+                color: ORDER_OVERFLOW_RGBA,
             });
         }
     }

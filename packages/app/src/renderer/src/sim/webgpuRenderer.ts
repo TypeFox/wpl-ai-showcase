@@ -5,6 +5,7 @@
 // pipeline. It touches WebGPU only; the projection math lives in simRender.ts.
 
 import {
+    buildOrderTiles,
     buildPathableTiles,
     buildRobotTiles,
     buildTopologyTiles,
@@ -231,8 +232,15 @@ export class WebGpuSimRenderer {
         const pathableTiles = buildPathableTiles(grid, topology.storage, tile);
         const topologyTiles = buildTopologyTiles(topology, tile);
         const robotTiles = buildRobotTiles(robots, tile);
+        // the pending-order stack draws LAST so it stays legible over robots
+        // standing in the dropoff zone (unlike the inbound stack in topology).
+        const orderTiles = buildOrderTiles(topology, tile);
         const count =
-            1 + pathableTiles.length + topologyTiles.length + robotTiles.length;
+            1 +
+            pathableTiles.length +
+            topologyTiles.length +
+            robotTiles.length +
+            orderTiles.length;
         const data = new Float32Array(count * FLOATS_PER_INSTANCE);
 
         // instance 0: the grid footprint, a dim diamond spanning the whole grid.
@@ -249,9 +257,14 @@ export class WebGpuSimRenderer {
         );
 
         // painter order: pathable floor cells, then topology floor/blocks, then
-        // robots on top.
+        // robots, and finally the order stack on top of everything.
         let next = 1;
-        for (const t of [...pathableTiles, ...topologyTiles, ...robotTiles]) {
+        for (const t of [
+            ...pathableTiles,
+            ...topologyTiles,
+            ...robotTiles,
+            ...orderTiles,
+        ]) {
             this.writeInstance(data, next, t.cx, t.cy, t.hx, t.hy, t.color);
             next += 1;
         }

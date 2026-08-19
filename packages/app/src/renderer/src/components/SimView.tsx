@@ -150,6 +150,7 @@ export function SimView({ simRun }: { simRun: SimRun }): React.JSX.Element {
                             storage: state.storage,
                             chargers: state.chargers,
                             inbound: state.inbound,
+                            orders: state.orders,
                         });
                     }
                     frame = requestAnimationFrame(loop);
