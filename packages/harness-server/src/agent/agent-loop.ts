@@ -25,7 +25,7 @@ import { AGENT_TOOLS, type AgentContext, executeTool } from "./tools.js";
  * {@link AbortSignal} used to cancel an in-flight model turn. Structurally
  * matches the Anthropic SDK's `RequestOptions` slice the loop relies on.
  */
-export interface MessagesRequestOptions {
+interface MessagesRequestOptions {
     /** Aborts the in-flight request when fired (cancel mid-stream). */
     readonly signal?: AbortSignal;
 }
