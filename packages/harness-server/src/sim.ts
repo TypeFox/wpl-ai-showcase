@@ -763,9 +763,20 @@ export class GridSim {
                 this.actPickupIncomingDelivery(robot);
                 return undefined;
             case "hasIncomingDelivery":
+                // true when this robot already holds an inbound claim (it is
+                // mid-put-away, still walking to the input slot) OR there is a
+                // fresh unclaimed item AND room to store it. Including the robot's
+                // own claim is essential: without it, the moment a robot reserves
+                // the sole inbound item its guard would flip false, it would fall
+                // through to default{park()}, and park's releaseClaims() would drop
+                // the very item it just reserved — the next robot would then grab
+                // it and the claim would waterfall around the fleet (the 'dancing'
+                // oscillation). Mirrors how hasOrder() keeps a claimed-but-unfetched
+                // order engaged across the walk-to-pickup ticks.
                 return (
-                    this.firstUnclaimedInbound() !== undefined &&
-                    this.findRoom() !== undefined
+                    robot.inboundId !== undefined ||
+                    (this.firstUnclaimedInbound() !== undefined &&
+                        this.findRoom() !== undefined)
                 );
             case "nearestFreeStorageSlot":
                 return this.storageSlotHandle();
