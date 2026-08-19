@@ -132,6 +132,22 @@ export class HarnessSession {
     private readonly clientFactory: MessagesClientFactory;
     /** Lazily-built plan-step client, cached across requests once constructed. */
     private client: MessagesClient | undefined;
+    /**
+     * The abort controller for the in-flight {@link requestImprovement} pass, or
+     * undefined when none is running. {@link cancelImprovement} fires it to abort
+     * the in-flight model turn mid-stream; the pass clears it in a finally. Only
+     * one pass runs at a time, so a single controller suffices.
+     */
+    private improvementAbort: AbortController | undefined;
+    /**
+     * True when a `cancelImprovement` arrived before its target pass had
+     * registered its controller. Because dispatch of `requestImprovement` is
+     * queued behind the per-connection ready-chain (server.ts) while the cancel
+     * is dispatched out of band, a cancel can land in the gap between the request
+     * arriving and the pass actually starting. The pass consumes this flag at
+     * start and aborts itself immediately, so an early cancel is never lost.
+     */
+    private cancelRequested = false;
 
     /**
      * @param options optional injection points — notably {@link
@@ -208,11 +224,54 @@ export class HarnessSession {
     ): Promise<WorkflowResult> {
         this.client ??= this.clientFactory();
         const ctx = createAgentContext(this, params.policySource);
-        return runWorkflow(this.client, ctx, params.request, {
-            model: PLAN_MODEL,
-            onPhase: (phase) => this.emit({ kind: "workflow", phase }),
-            onLog: (log) => this.logWorkflow(log),
-        });
+        // one abort controller per pass, driven by cancelImprovement(). Streamed
+        // deltas and the abort signal ride the subscribe stream / the model call.
+        const abort = new AbortController();
+        this.improvementAbort = abort;
+        // honor a cancel that raced in ahead of this pass registering its
+        // controller (the ready-chain gap): abort at the start line and consume
+        // the flag so it can't leak onto a later pass.
+        if (this.cancelRequested) {
+            this.cancelRequested = false;
+            abort.abort();
+        }
+        try {
+            const result = await runWorkflow(this.client, ctx, params.request, {
+                model: PLAN_MODEL,
+                onPhase: (phase) => this.emit({ kind: "workflow", phase }),
+                onLog: (log) => this.logWorkflow(log),
+                onDelta: (text) => this.emit({ kind: "agentDelta", text }),
+                signal: abort.signal,
+            });
+            // confirm a cancel took effect so the UI clears its busy state and
+            // stops treating streamed deltas as growing (ADR-0025 terminal).
+            if (result.cancelled === true) {
+                this.emit({ kind: "agentCancelled" });
+            }
+            return result;
+        } finally {
+            // clear only if still ours — a later pass never adopts our controller.
+            if (this.improvementAbort === abort) {
+                this.improvementAbort = undefined;
+            }
+        }
+    }
+
+    /**
+     * Cancel the in-flight {@link requestImprovement} pass, if any. Aborts the
+     * per-pass controller so the streaming model turn stops mid-flight; the pass
+     * then unwinds to a cancelled {@link WorkflowResult} (no policy applied, draft
+     * left as-is) and emits the {@link cancelImprovement} confirmation on the
+     * event stream. A no-op when no pass is running — the caller still gets an ack.
+     */
+    cancelImprovement(): void {
+        if (this.improvementAbort !== undefined) {
+            this.improvementAbort.abort();
+            return;
+        }
+        // no pass registered yet — the target request is still queued behind the
+        // ready-chain. Remember the intent so the pass aborts the moment it starts.
+        this.cancelRequested = true;
     }
 
     /**
@@ -536,6 +595,13 @@ export class HarnessSession {
                             | undefined) ?? { request: "", policySource: "" },
                     ),
                 };
+            case "cancelImprovement":
+                // acks immediately; the actual cancel confirmation arrives as an
+                // `agentCancelled` event once the aborted pass unwinds. The
+                // transport dispatches this OUTSIDE the per-frame ready-chain so it
+                // is not queued behind the in-flight requestImprovement (server.ts).
+                this.cancelImprovement();
+                return { id: request.id, result: { cancelling: true } };
             case "subscribe":
                 // acknowledge; the transport attaches the listener and streams events.
                 return {

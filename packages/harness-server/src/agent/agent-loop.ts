@@ -21,15 +21,60 @@ import type {
 import { AGENT_TOOLS, type AgentContext, executeTool } from "./tools.js";
 
 /**
- * The minimal slice of the Anthropic client the loop depends on: a single
- * `messages.create` call. Typed structurally so a real `Anthropic` client and a
- * test double satisfy it identically, keeping the loop hermetically testable
- * without a live API.
+ * Per-request options passed alongside a Messages call — currently just the
+ * {@link AbortSignal} used to cancel an in-flight model turn. Structurally
+ * matches the Anthropic SDK's `RequestOptions` slice the loop relies on.
+ */
+export interface MessagesRequestOptions {
+    /** Aborts the in-flight request when fired (cancel mid-stream). */
+    readonly signal?: AbortSignal;
+}
+
+/**
+ * The minimal streaming handle the plan step consumes: text deltas arrive via
+ * `on("text", ...)` and the assembled turn via `finalMessage()`. Typed
+ * structurally so the SDK's `MessageStream` and a test double satisfy it
+ * identically (the loop stays hermetically testable without a live API).
+ */
+export interface MessageStreamLike {
+    /** Subscribe to incremental assistant-text deltas as they stream in. */
+    on(event: "text", listener: (textDelta: string) => void): this;
+    /** Resolve with the fully assembled final {@link Message} for the turn. */
+    finalMessage(): Promise<Message>;
+}
+
+/**
+ * The minimal slice of the Anthropic client the loop depends on. `create` is the
+ * non-streaming single round-trip (used by the 8a plumbing loop); `stream` is the
+ * streaming variant the plan step uses so it can forward token deltas to the UI
+ * and abort the turn mid-flight (both accept a per-request {@link AbortSignal}).
+ * Typed structurally so a real `Anthropic` client and a test double satisfy it
+ * identically, keeping the loop hermetically testable without a live API.
  */
 export interface MessagesClient {
     messages: {
-        create(params: MessageCreateParams): Promise<Message>;
+        create(
+            params: MessageCreateParams,
+            options?: MessagesRequestOptions,
+        ): Promise<Message>;
+        stream(
+            params: MessageCreateParams,
+            options?: MessagesRequestOptions,
+        ): MessageStreamLike;
     };
+}
+
+/**
+ * Thrown when a pass is cancelled — either the streaming call was aborted
+ * mid-turn or the plan loop observed the abort flag at a turn boundary. Carried
+ * up so {@link runWorkflow} can translate it into a terminal, no-apply result
+ * rather than a hard failure. Kept in `agent/` so the module stays import-free.
+ */
+export class CancelledError extends Error {
+    constructor(message = "improvement pass cancelled") {
+        super(message);
+        this.name = "CancelledError";
+    }
 }
 
 /** Configuration for a single agent run. The model is required — no default. */

@@ -17,6 +17,7 @@ interface ImprovementResult {
 let calls: ImprovementCall[] = [];
 let deferredReject: ((cause: unknown) => void) | undefined;
 let deferredResolve: ((result: ImprovementResult) => void) | undefined;
+let cancelCalls = 0;
 
 vi.mock("wpl-harness-client", () => ({
     createHarnessClient: () => ({
@@ -34,6 +35,10 @@ vi.mock("wpl-harness-client", () => ({
                 deferredResolve = resolve;
                 deferredReject = reject;
             });
+        },
+        cancelImprovement: () => {
+            cancelCalls += 1;
+            return Promise.resolve({ cancelling: true });
         },
         subscribe: () => () => undefined,
         close: () => undefined,
@@ -74,6 +79,7 @@ afterEach(() => {
     calls = [];
     deferredResolve = undefined;
     deferredReject = undefined;
+    cancelCalls = 0;
 });
 
 describe("LeftPanel ask-agent input", () => {
@@ -117,15 +123,37 @@ describe("LeftPanel ask-agent input", () => {
         fireEvent.change(input, { target: { value: "improve delivery" } });
         fireEvent.click(screen.getByTestId("ask-agent-submit"));
 
-        // in flight: input disabled, button shows the running label.
+        // in flight: input disabled and the submit control becomes Cancel.
         await waitFor(() => expect(input.disabled).toBe(true));
-        expect(screen.getByTestId("ask-agent-submit").textContent).toBe(
-            "Running...",
+        expect(screen.queryByTestId("ask-agent-submit")).toBeNull();
+        expect(screen.getByTestId("ask-agent-cancel").textContent).toBe(
+            "Cancel",
         );
 
         deferredResolve?.({ reportText: "before/after" });
         await waitFor(() => expect(input.value).toBe(""));
         expect(input.disabled).toBe(false);
+        // back to the Ask control once the pass completes.
+        expect(screen.getByTestId("ask-agent-submit")).not.toBeNull();
+    });
+
+    it("the Cancel control cancels the in-flight pass", async () => {
+        renderPanel();
+        const input = screen.getByTestId(
+            "ask-agent-input",
+        ) as HTMLTextAreaElement;
+        fireEvent.change(input, { target: { value: "improve delivery" } });
+        fireEvent.click(screen.getByTestId("ask-agent-submit"));
+
+        const cancel = await screen.findByTestId("ask-agent-cancel");
+        fireEvent.click(cancel);
+        expect(cancelCalls).toBe(1);
+
+        // the pass resolves (cancelled) and the Ask control returns.
+        deferredResolve?.({ reportText: "cancelled" });
+        await waitFor(() =>
+            expect(screen.getByTestId("ask-agent-submit")).not.toBeNull(),
+        );
     });
 
     it("adopts the AI's edited source into the shared draft on a successful apply", async () => {

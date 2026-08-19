@@ -7,6 +7,7 @@ import type { MessagesClient, WorkflowResult } from "../src/agent/index.js";
 import { DEFAULT_POLICY_WPL } from "../src/default-policy.js";
 import type { HarnessEvent, WorkflowPhaseName } from "../src/protocol.js";
 import { HarnessSession } from "../src/session.js";
+import { scriptedStream } from "./scripted-stream.js";
 
 /**
  * Hermetic dispatch tests for the `requestImprovement` verb (48a.1, ADR-0025).
@@ -25,14 +26,19 @@ class ScriptedClient implements MessagesClient {
         this.queue = [...responses];
     }
 
+    private nextResponse(): Message {
+        const next = this.queue.shift();
+        if (next === undefined) {
+            throw new Error("ScriptedClient: no queued response");
+        }
+        return next;
+    }
+
     messages = {
-        create: (_params: MessageCreateParams): Promise<Message> => {
-            const next = this.queue.shift();
-            if (next === undefined) {
-                throw new Error("ScriptedClient: no queued response");
-            }
-            return Promise.resolve(next);
-        },
+        create: (_params: MessageCreateParams): Promise<Message> =>
+            Promise.resolve(this.nextResponse()),
+        stream: (_params: MessageCreateParams) =>
+            scriptedStream(this.nextResponse()),
     };
 }
 

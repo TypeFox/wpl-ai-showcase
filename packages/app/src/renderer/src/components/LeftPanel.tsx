@@ -27,20 +27,27 @@ export function LeftPanel({
 }: {
     style?: React.CSSProperties;
 }): React.JSX.Element {
-    const { phase, busy: harnessBusy, logs, requestImprovement } = useHarness();
+    const {
+        phase,
+        busy: harnessBusy,
+        logs,
+        streamingText,
+        requestImprovement,
+        cancelImprovement,
+    } = useHarness();
     const { policySource, setPolicySource } = usePolicySource();
     const [request, setRequest] = useState("");
     const [submitting, setSubmitting] = useState(false);
     const [error, setError] = useState<string | null>(null);
-
-    const trimmed = request.trim();
-    const canSubmit = trimmed.length > 0 && !submitting;
 
     // a pass is "in flight" while the local request is running (covers the gap
     // before the first phase event arrives) OR the harness reports a non-terminal
     // phase. Drives the transient spinner + the UI lock; state-driven so it
     // clears the moment the pass completes (never persisted in the feed).
     const busy = (submitting && phase !== "reported") || harnessBusy;
+
+    const trimmed = request.trim();
+    const canSubmit = trimmed.length > 0 && !busy;
     const busyMessage =
         phase !== null ? (PHASE_LABEL[phase] ?? phase) : "Working…";
 
@@ -110,6 +117,7 @@ export function LeftPanel({
                     entries={logs}
                     busy={busy}
                     busyMessage={busyMessage}
+                    streamingText={streamingText}
                 />
                 <form
                     className="ask-agent"
@@ -125,18 +133,31 @@ export function LeftPanel({
                         placeholder="Ask the agent to improve the policy — e.g. “improve delivery”"
                         rows={3}
                         value={request}
-                        disabled={submitting}
+                        disabled={busy}
                         onChange={(event) => setRequest(event.target.value)}
                         onKeyDown={onKeyDown}
                     />
-                    <button
-                        type="submit"
-                        className="ask-agent-submit"
-                        data-testid="ask-agent-submit"
-                        disabled={!canSubmit}
-                    >
-                        {submitting ? "Running..." : "Ask the agent"}
-                    </button>
+                    {busy ? (
+                        // while a pass is in flight the same control cancels it —
+                        // a plain button (not submit) so it never re-fires a pass.
+                        <button
+                            type="button"
+                            className="ask-agent-submit ask-agent-cancel"
+                            data-testid="ask-agent-cancel"
+                            onClick={() => cancelImprovement()}
+                        >
+                            Cancel
+                        </button>
+                    ) : (
+                        <button
+                            type="submit"
+                            className="ask-agent-submit"
+                            data-testid="ask-agent-submit"
+                            disabled={!canSubmit}
+                        >
+                            Ask the agent
+                        </button>
+                    )}
                     {error !== null ? (
                         <p className="ask-agent-error" role="alert">
                             {error}

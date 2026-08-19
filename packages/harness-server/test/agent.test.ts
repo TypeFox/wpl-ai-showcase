@@ -16,11 +16,14 @@ import type {
     Message,
     MessageCreateParams,
 } from "@anthropic-ai/sdk/resources/messages";
+import { scriptedStream } from "./scripted-stream.js";
 
 /**
  * A scripted Anthropic Messages client: it returns queued responses in order,
  * capturing the params of each call. This keeps the round-trip hermetic — only
  * the model's HTTP call is faked; every tool executes against the real systems.
+ * `runAgent` uses `create`; `stream` is provided so the double satisfies the
+ * full {@link MessagesClient} surface.
  */
 class ScriptedClient implements MessagesClient {
     readonly calls: MessageCreateParams[] = [];
@@ -30,15 +33,20 @@ class ScriptedClient implements MessagesClient {
         this.queue = [...responses];
     }
 
+    private nextResponse(params: MessageCreateParams): Message {
+        this.calls.push(params);
+        const next = this.queue.shift();
+        if (next === undefined) {
+            throw new Error("ScriptedClient: no queued response");
+        }
+        return next;
+    }
+
     messages = {
-        create: (params: MessageCreateParams): Promise<Message> => {
-            this.calls.push(params);
-            const next = this.queue.shift();
-            if (next === undefined) {
-                throw new Error("ScriptedClient: no queued response");
-            }
-            return Promise.resolve(next);
-        },
+        create: (params: MessageCreateParams): Promise<Message> =>
+            Promise.resolve(this.nextResponse(params)),
+        stream: (params: MessageCreateParams) =>
+            scriptedStream(this.nextResponse(params)),
     };
 }
 
@@ -318,6 +326,8 @@ describe("agent loop (single manual round-trip)", () => {
             messages: {
                 create: () =>
                     Promise.resolve(toolUseMessage("x", "readPolicy", {})),
+                stream: () =>
+                    scriptedStream(toolUseMessage("x", "readPolicy", {})),
             },
         };
         const result = await runAgent(looping, ctx, "loop forever", {

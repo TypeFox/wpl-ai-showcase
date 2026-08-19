@@ -12,11 +12,17 @@ import type {
     Message,
     MessageCreateParams,
 } from "@anthropic-ai/sdk/resources/messages";
+import {
+    abortingStream,
+    apiAbortingStream,
+    scriptedStream,
+} from "./scripted-stream.js";
 
 /**
  * A scripted Messages client for the six-step workflow: returns queued responses
  * in order and captures each call's params. Only the model HTTP call is faked —
- * every tool executes against the real sim / language services.
+ * every tool executes against the real sim / language services. The plan step
+ * uses `stream`; `create` is kept for the non-streaming loop.
  */
 class ScriptedClient implements MessagesClient {
     readonly calls: MessageCreateParams[] = [];
@@ -26,15 +32,20 @@ class ScriptedClient implements MessagesClient {
         this.queue = [...responses];
     }
 
+    private nextResponse(params: MessageCreateParams): Message {
+        this.calls.push(params);
+        const next = this.queue.shift();
+        if (next === undefined) {
+            throw new Error("ScriptedClient: no queued response");
+        }
+        return next;
+    }
+
     messages = {
-        create: (params: MessageCreateParams): Promise<Message> => {
-            this.calls.push(params);
-            const next = this.queue.shift();
-            if (next === undefined) {
-                throw new Error("ScriptedClient: no queued response");
-            }
-            return Promise.resolve(next);
-        },
+        create: (params: MessageCreateParams): Promise<Message> =>
+            Promise.resolve(this.nextResponse(params)),
+        stream: (params: MessageCreateParams) =>
+            scriptedStream(this.nextResponse(params)),
     };
 }
 
@@ -263,5 +274,86 @@ describe("six-step workflow (the demo control structure)", () => {
         expect(result.before).toBeNull();
         expect(result.applied).toBe(true);
         expect(result.reportText).toMatch(/No 'before' telemetry/);
+    });
+
+    it("streams the plan-step assistant text to onDelta", async () => {
+        const session = await runningSession();
+        const ctx = createAgentContext(session, DEFAULT_POLICY_WPL);
+        const client = new ScriptedClient([
+            toolUseMessage("1", "writePolicy", { source: CLEAN_POLICY }),
+            textMessage("2", "Prioritized put-away over idle."),
+        ]);
+
+        const deltas: string[] = [];
+        await runWorkflow(client, ctx, "improve", {
+            model: "test-model",
+            horizonTicks: 5,
+            onDelta: (text) => deltas.push(text),
+        });
+
+        // the final text turn streamed its text through onDelta.
+        expect(deltas.join("")).toContain("Prioritized put-away over idle.");
+    });
+
+    it("cancels mid-plan: aborted stream → no apply, no restart, cancelled result", async () => {
+        const session = await runningSession();
+        const ctx = createAgentContext(session, DEFAULT_POLICY_WPL);
+        const runIdBefore = session.getState().runId;
+
+        // a client whose plan-step stream is aborted immediately.
+        const client: MessagesClient = {
+            messages: {
+                create: () => {
+                    throw new Error("unused in this test");
+                },
+                stream: () => abortingStream(),
+            },
+        };
+
+        const phases: WorkflowPhase[] = [];
+        const result = await runWorkflow(client, ctx, "improve", {
+            model: "test-model",
+            onPhase: (p) => phases.push(p),
+        });
+
+        expect(result.cancelled).toBe(true);
+        expect(result.applied).toBe(false);
+        expect(result.editedSource).toBeUndefined();
+        // the pass stopped where it stood: no restart, so the run id is unchanged.
+        expect(session.getState().runId).toBe(runIdBefore);
+        // a cancelled pass still terminates with `reported` (never `running`).
+        expect(phases.at(-1)).toBe("reported");
+        expect(phases).not.toContain("running");
+    });
+
+    it("cancels mid-plan on the SDK's real APIUserAbortError (name is 'Error')", async () => {
+        const session = await runningSession();
+        const ctx = createAgentContext(session, DEFAULT_POLICY_WPL);
+        const runIdBefore = session.getState().runId;
+
+        // the SDK's genuine abort error: `instanceof APIUserAbortError` but with
+        // the inherited name "Error", so a name-only check would let it escape
+        // and leave the UI stuck on the last-emitted `planning` phase.
+        const client: MessagesClient = {
+            messages: {
+                create: () => {
+                    throw new Error("unused in this test");
+                },
+                stream: () => apiAbortingStream(),
+            },
+        };
+
+        const phases: WorkflowPhase[] = [];
+        const result = await runWorkflow(client, ctx, "improve", {
+            model: "test-model",
+            onPhase: (p) => phases.push(p),
+        });
+
+        expect(result.cancelled).toBe(true);
+        expect(result.applied).toBe(false);
+        expect(session.getState().runId).toBe(runIdBefore);
+        // the fix: this shape now also terminates cleanly with `reported`.
+        expect(phases.at(-1)).toBe("reported");
+        expect(phases).not.toContain("running");
     });
 });

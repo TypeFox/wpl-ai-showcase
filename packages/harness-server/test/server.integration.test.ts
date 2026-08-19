@@ -12,6 +12,8 @@ import {
     type RpcRequest,
     type RpcResponse,
 } from "../src/protocol.js";
+import type { MessagesClient } from "../src/agent/index.js";
+import { hangUntilAbort } from "./scripted-stream.js";
 
 let server: RunningHarnessServer | undefined;
 
@@ -194,6 +196,84 @@ describe("harness server integration", () => {
             });
             expect(tickAfter.status).toBe("running");
             expect(tickAfter.tickIntervalMs).toBe(100);
+        } finally {
+            socket.close();
+        }
+    });
+
+    it("cancelImprovement is handled while requestImprovement is still in flight", async () => {
+        // a plan-step client whose stream hangs until aborted, keeping the pass
+        // genuinely in flight so the cancel frame must bypass the ready-chain to
+        // be handled at all (server.ts). Injected via the server clientFactory so
+        // no live key is touched.
+        const client: MessagesClient = {
+            messages: {
+                create: () => {
+                    throw new Error("unused");
+                },
+                stream: (_params, options) =>
+                    hangUntilAbort(
+                        options?.signal ?? new AbortController().signal,
+                    ),
+            },
+        };
+        server = await startHarnessServer({
+            port: 0,
+            clientFactory: () => client,
+        });
+        const socket = await connect(server.port);
+
+        try {
+            // collect the agentCancelled confirmation off the event stream.
+            const cancelledEvent = new Promise<void>((resolve) => {
+                socket.on("message", (data: Buffer) => {
+                    const decoded = decode(data.toString());
+                    if (
+                        decoded.ok &&
+                        "method" in decoded.message &&
+                        decoded.message.method === "event" &&
+                        decoded.message.params.kind === "agentCancelled"
+                    ) {
+                        resolve();
+                    }
+                });
+            });
+
+            await request(socket, { id: "1", method: "subscribe" });
+            await request(socket, { id: "2", method: "startRun" });
+
+            // kick off a pass; DO NOT await it yet — it stays pending in the
+            // ready-chain until the cancel lands.
+            const improvement = request(socket, {
+                id: "3",
+                method: "requestImprovement",
+                params: { request: "improve", policySource: "" },
+            });
+
+            // the cancel ack must come back promptly even though id:3 is pending —
+            // this is the ready-chain bypass under test. A timeout here would mean
+            // the cancel got queued behind the in-flight pass (the bug).
+            const cancelAck = await Promise.race([
+                request(socket, { id: "4", method: "cancelImprovement" }),
+                new Promise<never>((_r, reject) =>
+                    setTimeout(
+                        () => reject(new Error("cancel ack was blocked")),
+                        2000,
+                    ),
+                ),
+            ]);
+            expect(
+                (cancelAck.result as { cancelling: boolean }).cancelling,
+            ).toBe(true);
+
+            // the confirmation event fires and the pass resolves cancelled.
+            await cancelledEvent;
+            const result = (await improvement).result as {
+                cancelled?: boolean;
+                applied: boolean;
+            };
+            expect(result.cancelled).toBe(true);
+            expect(result.applied).toBe(false);
         } finally {
             socket.close();
         }

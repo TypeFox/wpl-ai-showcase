@@ -17,6 +17,7 @@ export type {
 } from "./workflow.js";
 export {
     runAgent,
+    CancelledError,
     PLAN_STEP_SYNTAX,
     SYSTEM_PRIMER,
     type MessagesClient,

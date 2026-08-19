@@ -99,6 +99,13 @@ export interface HarnessClient {
     requestImprovement(
         params: RequestImprovementParams,
     ): Promise<WireWorkflowResult>;
+    /**
+     * Cancel the in-flight improvement pass, if any. Acks promptly; the pass it
+     * stops resolves its {@link requestImprovement} promise with a cancelled
+     * result and an `agentCancelled` event arrives on the {@link subscribe}
+     * stream. A no-op (still acked) when no pass is running.
+     */
+    cancelImprovement(): Promise<{ readonly cancelling: boolean }>;
     /** Subscribe to the server event stream; returns an unsubscribe function. */
     subscribe(onEvent: (event: HarnessEvent) => void): () => void;
     /** Close the underlying socket. */
@@ -230,6 +237,8 @@ export function createHarnessClient(
         applyPolicy: (params) => call<ApplyPolicyResult>("applyPolicy", params),
         requestImprovement: (params) =>
             call<WireWorkflowResult>("requestImprovement", params),
+        cancelImprovement: () =>
+            call<{ readonly cancelling: boolean }>("cancelImprovement"),
         subscribe: (onEvent) => {
             eventListeners.add(onEvent);
             send(encode({ id: String(nextId++), method: "subscribe" }));

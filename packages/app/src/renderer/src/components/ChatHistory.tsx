@@ -19,24 +19,29 @@ import { feedHistoryWithLogEvents } from "../shell/activityFeed";
  *   row at the tail that is removed once the pass completes (never persisted in
  *   the feed history).
  * @param busyMessage the label shown next to the transient spinner row.
+ * @param streamingText the plan-step model's live assistant text for the
+ *   in-flight pass; rendered as a transient row above the spinner so the
+ *   reasoning is visible token-by-token. Empty when nothing is streaming.
  */
 export function ChatHistory({
     entries,
     busy = false,
     busyMessage = "Working...",
+    streamingText = "",
 }: {
     readonly entries: readonly (LogEvent | WireWorkflowResult)[];
     readonly busy?: boolean;
     readonly busyMessage?: string;
+    readonly streamingText?: string;
 }): React.JSX.Element | null {
     const endRef = useRef<HTMLDivElement | null>(null);
     // keep the newest line in view as the pass streams in — including the
-    // transient busy row, so the spinner stays visible while work runs.
+    // transient busy row and the live streamed text, so the tail stays visible.
     useEffect(() => {
         endRef.current?.scrollIntoView({ block: "end" });
-    }, [entries.length, busy]);
+    }, [entries.length, busy, streamingText]);
 
-    if (entries.length === 0 && !busy) {
+    if (entries.length === 0 && !busy && streamingText.length === 0) {
         return null;
     }
 
@@ -64,6 +69,19 @@ export function ChatHistory({
                         ) : null}
                     </li>
                 ))}
+                {streamingText.length > 0 ? (
+                    <li
+                        className="workflow-log-row workflow-log-stream"
+                        data-testid="workflow-log-stream"
+                        data-level="info"
+                        aria-live="polite"
+                    >
+                        <span className="workflow-log-time">[ ai ]</span>
+                        <span className="workflow-log-message">
+                            {streamingText}
+                        </span>
+                    </li>
+                ) : null}
                 {busy ? (
                     <li
                         className="workflow-log-row workflow-log-busy"

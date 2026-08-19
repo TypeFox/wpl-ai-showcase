@@ -451,6 +451,13 @@ body {
     filter: brightness(1.1);
 }
 
+/* the same control turns into a Cancel while a pass is in flight (ADR-0025). */
+.ask-agent-cancel {
+    color: #fff;
+    background: #b3401f;
+    border-color: #b3401f;
+}
+
 .ask-agent-error {
     margin: 0;
     font-size: 12px;
@@ -513,6 +520,13 @@ body {
     white-space: pre-wrap;
     word-break: break-word;
     font-size: 11px;
+}
+
+/* the live streamed plan-step text — a transient row above the busy spinner
+   that grows token-by-token as `agentDelta` events arrive; it is frozen where it
+   stood on cancel and is never persisted into the message history. */
+.workflow-log-stream .workflow-log-message {
+    color: var(--text);
 }
 
 /* transient "work ongoing" row — rendered only while a pass is in flight and

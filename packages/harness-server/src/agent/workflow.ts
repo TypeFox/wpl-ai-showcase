@@ -18,6 +18,7 @@
  * loop between passes (ADR-0012). Server-internal (ADR-0017).
  */
 
+import { APIUserAbortError } from "@anthropic-ai/sdk";
 import type {
     Message,
     MessageParam,
@@ -27,7 +28,11 @@ import type {
 import type { PolicyDiagnostic } from "../apply.js";
 import type { TelemetrySummary } from "../telemetry.js";
 import type { MessagesClient } from "./agent-loop.js";
-import { PLAN_STEP_SYNTAX, SYSTEM_PRIMER } from "./agent-loop.js";
+import {
+    CancelledError,
+    PLAN_STEP_SYNTAX,
+    SYSTEM_PRIMER,
+} from "./agent-loop.js";
 import { AGENT_TOOLS, type AgentContext, executeTool } from "./tools.js";
 
 /** How many ticks to advance the restarted sim before observing the "after". */
@@ -78,6 +83,14 @@ export interface WorkflowLog {
  */
 type LogListener = (log: WorkflowLog) => void;
 
+/**
+ * Sink for streamed assistant-text deltas from the plan-step model turn. Called
+ * with each incremental chunk as the LLM streams so the session can push it over
+ * the subscribe stream (`agentDelta`) for a token-by-token UI. Kept as a plain
+ * callback so agent/ imports nothing from the protocol or DOM (ADR-0017).
+ */
+type DeltaListener = (text: string) => void;
+
 /** Configuration for one six-step workflow pass. */
 export interface WorkflowConfig {
     /** The Claude model id for the plan step (ADR-0012: latest Opus-tier). */
@@ -102,6 +115,19 @@ export interface WorkflowConfig {
      * Purely informational — it never affects control flow.
      */
     readonly onLog?: LogListener;
+    /**
+     * Optional streamed-delta sink. Called with each incremental chunk of the
+     * plan-step model's assistant text so the UI can render the reasoning live.
+     * Purely informational — it never affects control flow.
+     */
+    readonly onDelta?: DeltaListener;
+    /**
+     * Optional abort signal. When fired, the in-flight plan-step model turn is
+     * aborted mid-stream and the pass stops where it stands — no policy is applied
+     * and the draft is left as-is. The session wires this to a per-pass
+     * AbortController driven by the `cancelImprovement` verb.
+     */
+    readonly signal?: AbortSignal;
 }
 
 /** The outcome of the step-3 plan / self-correction sub-loop. */
@@ -122,6 +148,13 @@ interface PlanStepResult {
 export interface WorkflowResult {
     /** The user request that kicked off the pass. */
     readonly request: string;
+    /**
+     * Whether the pass was cancelled mid-flight (the in-flight model turn was
+     * aborted via {@link WorkflowConfig.signal}). A cancelled pass applies no
+     * policy, runs no restart, and carries no `editedSource`; the draft is left
+     * exactly as the AI had it when the cancel landed.
+     */
+    readonly cancelled?: boolean;
     /** The "before" observation, or null if the sim was not running at step 1. */
     readonly before: TelemetrySummary | null;
     /** The "after" observation, taken over the fixed horizon post-restart. */
@@ -206,13 +239,37 @@ export async function runWorkflow(
     // step 3 — plan: the single model call, with self-correction (deliverable D).
     // emits `editing` the first time the model writes the policy (ADR-0025).
     emit("planning");
-    const plan = await runPlanStep(client, ctx, request, before, policyBefore, {
-        model: config.model,
-        maxPlanTries: config.maxPlanTries ?? DEFAULT_MAX_PLAN_TRIES,
-        maxTokens: config.maxTokens ?? DEFAULT_MAX_TOKENS,
-        onPhase: config.onPhase,
-        onLog: config.onLog,
-    });
+    let plan: PlanStepResult;
+    try {
+        plan = await runPlanStep(client, ctx, request, before, policyBefore, {
+            model: config.model,
+            maxPlanTries: config.maxPlanTries ?? DEFAULT_MAX_PLAN_TRIES,
+            maxTokens: config.maxTokens ?? DEFAULT_MAX_TOKENS,
+            onPhase: config.onPhase,
+            onLog: config.onLog,
+            onDelta: config.onDelta,
+            signal: config.signal,
+        });
+    } catch (cause) {
+        // a cancel during the plan step aborts the pass here: stop where we
+        // stand, apply nothing, restart nothing, and leave the draft as-is. The
+        // session surfaces the cancellation confirmation on the event stream.
+        if (cause instanceof CancelledError) {
+            log("warn", "pass cancelled — no policy applied");
+            emit("reported");
+            return {
+                request,
+                cancelled: true,
+                before,
+                after: null,
+                horizonTicks,
+                plan: cancelledPlanResult(),
+                applied: false,
+                reportText: "The improvement pass was cancelled.",
+            };
+        }
+        throw cause;
+    }
     log(
         "info",
         `plan done: ${plan.toolCalls.length} tool call(s), ${plan.tries} fix attempt(s), diagnostics ${plan.diagnosticsCleared ? "clear" : "NOT clear"}`,
@@ -276,6 +333,21 @@ interface PlanStepBounds {
     readonly onPhase?: PhaseListener;
     /** Observability sink; the sub-loop logs each LLM turn and tool call. */
     readonly onLog?: LogListener;
+    /** Streamed-delta sink; the sub-loop forwards each model text chunk. */
+    readonly onDelta?: DeltaListener;
+    /** Abort signal; aborts the in-flight model turn and ends the sub-loop. */
+    readonly signal?: AbortSignal;
+}
+
+/** A placeholder plan result for a cancelled pass (no tool calls, no tries). */
+function cancelledPlanResult(): PlanStepResult {
+    return {
+        finalText: "",
+        toolCalls: [],
+        tries: 0,
+        diagnosticsCleared: false,
+        remainingDiagnostics: [],
+    };
 }
 
 /**
@@ -351,6 +423,12 @@ When the policy is clean and you are satisfied, stop and briefly explain your ch
         iteration < PLAN_LOOP_ITERATION_CAP;
         iteration += 1
     ) {
+        // turn-boundary cancel check: if a cancel landed between turns, stop here
+        // before spending another model call. Mid-turn cancels are caught by the
+        // stream's AbortSignal below (which rejects finalMessage()).
+        if (bounds.signal?.aborted === true) {
+            throw new CancelledError();
+        }
         log(
             "info",
             sys(
@@ -358,17 +436,38 @@ When the policy is clean and you are satisfied, stop and briefly explain your ch
             ),
         );
         const startedAt = Date.now();
-        const response = await client.messages.create({
-            model: bounds.model,
-            max_tokens: bounds.maxTokens,
-            system: extendedSysPrompt,
-            tools: planTools,
-            messages,
-            stop_sequences: [
-                "<promise>DONE_CHANGED</promise>",
-                "<promise>DONE_ANSWERED</promise>",
-            ],
-        });
+        // stream the turn so text deltas reach the UI live; finalMessage() still
+        // yields the assembled Message so tool_use handling is unchanged. An abort
+        // rejects finalMessage() with an AbortError → translated to CancelledError.
+        let response: Message;
+        try {
+            const stream = client.messages.stream(
+                {
+                    model: bounds.model,
+                    max_tokens: bounds.maxTokens,
+                    system: extendedSysPrompt,
+                    tools: planTools,
+                    messages,
+                    stop_sequences: [
+                        "<promise>DONE_CHANGED</promise>",
+                        "<promise>DONE_ANSWERED</promise>",
+                    ],
+                },
+                bounds.signal ? { signal: bounds.signal } : undefined,
+            );
+            if (bounds.onDelta !== undefined) {
+                const onDelta = bounds.onDelta;
+                stream.on("text", (textDelta) => onDelta(textDelta));
+            }
+            response = await stream.finalMessage();
+        } catch (cause) {
+            // an aborted stream rejects with an AbortError-named error; the
+            // top-of-loop signal check is the turn-boundary backstop.
+            if (isAbortError(cause)) {
+                throw new CancelledError();
+            }
+            throw cause;
+        }
         const elapsedMs = Date.now() - startedAt;
         const responseToolNames = response.content
             .filter((block) => block.type === "tool_use")
@@ -509,6 +608,26 @@ function collectText(message: Message): string {
         .filter((block) => block.type === "text")
         .map((block) => block.text)
         .join("");
+}
+
+/**
+ * True when an error is an abort. Two shapes reach here: the SDK's own
+ * {@link APIUserAbortError} (checked by `instanceof` — it does NOT set
+ * `error.name`, so its `name` is the inherited `"Error"` and a name match would
+ * miss it), and the platform's native abort, a DOMException/Error named
+ * `AbortError` (checked by name so we don't import a DOM type on the server). A
+ * raw AbortSignal check in the caller is the belt-and-braces backstop.
+ */
+function isAbortError(cause: unknown): boolean {
+    if (cause instanceof APIUserAbortError) {
+        return true;
+    }
+    if (cause instanceof Error) {
+        return (
+            cause.name === "AbortError" || cause.name === "APIUserAbortError"
+        );
+    }
+    return false;
 }
 
 /** Narrow a tool-result payload to the readPolicy shape. */

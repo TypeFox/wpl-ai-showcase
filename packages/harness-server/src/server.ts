@@ -1,5 +1,5 @@
 import { WebSocketServer, type WebSocket } from "ws";
-import { HarnessSession } from "./session.js";
+import { HarnessSession, type MessagesClientFactory } from "./session.js";
 import { decode, encode, type RpcNotification } from "./protocol.js";
 
 /** Options for {@link startHarnessServer}. */
@@ -12,6 +12,13 @@ export interface HarnessServerOptions {
      * the loop uses the session's tick interval so the speed control takes effect.
      */
     readonly tickIntervalMs?: number;
+    /**
+     * Factory for each connection's plan-step Messages client. Forwarded to the
+     * per-connection {@link HarnessSession} so hermetic tests can inject a
+     * scripted double (no live key); production omits it and the session builds a
+     * real Anthropic client lazily. Server-internal (ADR-0017) — never on the wire.
+     */
+    readonly clientFactory?: MessagesClientFactory;
 }
 
 /** A running harness server, with its bound port and a graceful shutdown. */
@@ -40,6 +47,7 @@ export function startHarnessServer(
 ): Promise<RunningHarnessServer> {
     const requestedPort = options.port ?? 0;
     const tickIntervalOverride = options.tickIntervalMs;
+    const clientFactory = options.clientFactory;
 
     return new Promise((resolve, reject) => {
         const wss = new WebSocketServer({
@@ -50,7 +58,9 @@ export function startHarnessServer(
         wss.on("error", reject);
 
         wss.on("connection", (socket: WebSocket) => {
-            const session = new HarnessSession();
+            const session = new HarnessSession(
+                clientFactory ? { clientFactory } : {},
+            );
             let unsubscribe: (() => void) | undefined;
             let tickTimer: ReturnType<typeof setInterval> | undefined;
 
@@ -108,6 +118,21 @@ export function startHarnessServer(
                 const message = decoded.message;
                 if (!("method" in message) || message.method === "event") {
                     // the server does not expect responses or notifications inbound.
+                    return;
+                }
+
+                // cancelImprovement MUST bypass the per-frame ready-chain below:
+                // an in-flight requestImprovement holds the chain pending for the
+                // whole pass, so a cancel queued behind it would never run until
+                // the pass it is meant to stop had already finished. Dispatch it
+                // immediately and out of band. It only fires the pass's abort
+                // controller (a no-op when idle), so it is safe before init too;
+                // the cancel *confirmation* still arrives as an `agentCancelled`
+                // event once the aborted pass unwinds on the ready-chain.
+                if (message.method === "cancelImprovement") {
+                    void session.dispatch(message).then((response) => {
+                        socket.send(encode(response));
+                    });
                     return;
                 }
 

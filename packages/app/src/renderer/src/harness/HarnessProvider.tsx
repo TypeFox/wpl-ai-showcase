@@ -66,6 +66,13 @@ export interface HarnessContextValue {
      */
     readonly logs: readonly (LogEvent | WireWorkflowResult)[];
     /**
+     * The plan-step model's streamed assistant text for the in-flight pass, or
+     * the empty string when none is streaming. Grows token-by-token as
+     * `agentDelta` events arrive and resets at the start of each pass; the UI
+     * renders it live so the reasoning is visible before the pass completes.
+     */
+    readonly streamingText: string;
+    /**
      * The diagnostics from the most recent restart whose editor draft failed to
      * compile, or null when the last apply succeeded (or none was attempted). The
      * run still restarts on the last-good strategy (ADR-0015); this surfaces to
@@ -104,6 +111,12 @@ export interface HarnessContextValue {
     requestImprovement(
         params: RequestImprovementParams,
     ): Promise<WireWorkflowResult>;
+    /**
+     * Cancel the in-flight improvement pass. The aborted pass resolves its
+     * {@link requestImprovement} promise with a cancelled result and an
+     * `agentCancelled` event clears the busy state. A no-op when idle.
+     */
+    cancelImprovement(): void;
 }
 
 const HarnessContext = createContext<HarnessContextValue | null>(null);
@@ -131,6 +144,7 @@ export function HarnessProvider({
     const [logs, setLogs] = useState<
         readonly (LogEvent | WireWorkflowResult)[]
     >([]);
+    const [streamingText, setStreamingText] = useState("");
     const [applyError, setApplyError] = useState<
         readonly WirePolicyDiagnostic[] | null
     >(null);
@@ -167,6 +181,16 @@ export function HarnessProvider({
                 setPhase(event.phase);
                 return;
             }
+            if (event.kind === "agentDelta") {
+                // append the streamed chunk so the reasoning renders live.
+                setStreamingText((prev) => prev + event.text);
+                return;
+            }
+            if (event.kind === "agentCancelled") {
+                // the pass was cancelled: the terminal `reported` phase (sent
+                // alongside) clears busy; freeze the streamed text where it stood.
+                return;
+            }
             if (event.kind === "log") {
                 // append to the activity feed, capped so a long session can't
                 // grow the feed without bound.
@@ -198,6 +222,7 @@ export function HarnessProvider({
             phase,
             busy,
             logs,
+            streamingText,
             applyError,
             start: () => {
                 void clientRef.current?.startRun().then(applyState);
@@ -253,13 +278,32 @@ export function HarnessProvider({
                 if (client === null) {
                     throw new Error("harness client is not connected");
                 }
-                // start each pass with a fresh feed so the lines shown always
+                // reset the live streamed text so this pass starts clean; deltas
+                // for the pass then grow it token-by-token off the event stream.
+                setStreamingText("");
                 const result = await client.requestImprovement(params);
                 setLogs((prev) => [...prev, result].slice(-MAX_FEED_LINES));
                 return result;
             },
+            cancelImprovement: () => {
+                // fire-and-forget: the ack is immediate and the cancellation is
+                // confirmed by the `agentCancelled`/`reported` events, which clear
+                // the busy state. Swallow errors (e.g. disconnected) — a cancel
+                // that can't be sent leaves the pass to finish on its own.
+                void clientRef.current?.cancelImprovement().catch(() => {});
+            },
         };
-    }, [status, url, running, window, state, phase, logs, applyError]);
+    }, [
+        status,
+        url,
+        running,
+        window,
+        state,
+        phase,
+        logs,
+        streamingText,
+        applyError,
+    ]);
 
     return (
         <HarnessContext.Provider value={value}>

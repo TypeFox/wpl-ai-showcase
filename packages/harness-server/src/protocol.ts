@@ -24,7 +24,8 @@ export type RpcMethod =
     | "setSpeed"
     | "reseed"
     | "applyPolicy"
-    | "requestImprovement";
+    | "requestImprovement"
+    | "cancelImprovement";
 
 /**
  * The presenter-tunable scenario dials (IMPL-PART-2-RESOLVED.md §2). Every field
@@ -411,11 +412,44 @@ export interface LogEvent {
 }
 
 /**
+ * An `agentDelta` event: an incremental chunk of the plan-step model's assistant
+ * text, pushed on the subscribe stream as the LLM streams its response. The UI
+ * appends `text` to the in-flight pass's live assistant output so the reasoning
+ * is visible token-by-token rather than only at the end. Deltas belong to the
+ * single in-flight `requestImprovement` pass (one pass at a time); a terminal
+ * {@link WorkflowEvent} `reported` or an {@link AgentCancelledEvent} closes the
+ * stream for that pass.
+ */
+export interface AgentDeltaEvent {
+    readonly kind: "agentDelta";
+    /** The incremental assistant text to append to the in-flight pass output. */
+    readonly text: string;
+}
+
+/**
+ * An `agentCancelled` event: the confirmation that a {@link RpcMethod}
+ * `cancelImprovement` took effect — the in-flight model turn was aborted and the
+ * pass stopped where it stood, applying no policy and leaving the draft as-is.
+ * Pushed on the subscribe stream so the UI can clear its busy state and stop
+ * treating streamed deltas as growing. Terminal for the cancelled pass.
+ */
+export interface AgentCancelledEvent {
+    readonly kind: "agentCancelled";
+}
+
+/**
  * A server→client event payload (the `subscribe` stream). A discriminated union
  * on `kind`: `tick` carries sim state; `workflow` carries a phase transition;
- * `log` carries an observability line for the activity feed and stdout.
+ * `log` carries an observability line for the activity feed and stdout;
+ * `agentDelta` carries a streamed chunk of the plan-step model output; and
+ * `agentCancelled` confirms an in-flight pass was cancelled.
  */
-export type HarnessEvent = TickEvent | WorkflowEvent | LogEvent;
+export type HarnessEvent =
+    | TickEvent
+    | WorkflowEvent
+    | LogEvent
+    | AgentDeltaEvent
+    | AgentCancelledEvent;
 
 /** A client→server request envelope, correlated by `id`. */
 export interface RpcRequest {
@@ -468,6 +502,7 @@ const RPC_METHODS: ReadonlySet<string> = new Set<RpcMethod>([
     "reseed",
     "applyPolicy",
     "requestImprovement",
+    "cancelImprovement",
 ]);
 
 /** The outcome of {@link decode}: either a typed message or a parse failure. */
