@@ -1,8 +1,8 @@
 {
     "name": "warehouse-robotics-sim",
     "version": "1.0.0",
-    "description": "Domain-specific AI showcase: an agent reasons in warehouse-operations terms and edits a policy DSL that drives a live 3D robotics simulation.",
-    "license": "ISC",
+    "description": "Warehouse robotics sim demo. Driven by a Langium DSL & refined by a harnessed LLM.",
+    "license": "MIT",
     "author": "montymxb",
     "private": true,
     "type": "module",
@@ -17,8 +17,7 @@
         "format": "biome format .",
         "format:fix": "biome format --write .",
         "knip": "knip",
-        "test": "npm run test --workspaces",
-        "sandcastle": "npx tsx .sandcastle/main.ts"
+        "test": "npm run test --workspaces"
     },
     "workspaces": [
         "packages/language",
