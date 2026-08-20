@@ -144,7 +144,7 @@ Expr: BinExpr;
  */
 infix BinExpr on PrimaryExpr:
     right assoc '^'
-    > '*' | '/'
+    > '*' | '/' | '%'
     > '+' | '-'
     > '>=' | '<=' | '<' | '>'
     > '==' | '!='

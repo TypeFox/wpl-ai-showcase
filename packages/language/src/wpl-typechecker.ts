@@ -197,6 +197,7 @@ function tc_BinExpr(expr: AST.BinExpr): LanguageType {
         case "^":
         case "*":
         case "/":
+        case "%":
         case "+":
         case "-": {
             // arithmetic: numbers in, number out

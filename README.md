@@ -6,12 +6,7 @@ human-readable policy DSL to change how a fleet of robots behaves — with every
 edit gated by a real language server, and the results visible in a 3D
 simulation.
 
-> **Status:** foundation laid. The end-to-end app scaffold is in place
-> (Electron + React + Vite + TypeScript + Monaco + WebGPU + Langium), now split
-> into an npm workspaces monorepo with the harness behind a WebSocket/JSON-RPC
-> seam so the same client serves both the Electron and web targets (ADR-0017).
-> The sim, DSL, and AI loop are being filled in slice by slice against the
-> design of record (see [`IMPL-PART-2-RESOLVED.md`](./IMPL-PART-2-RESOLVED.md)).
+![Standard simulation running with 8 robots, receiving and delivering orders per the default WPL program. On the left, an ongoing AI request to improve the DSL can be seen.](wpl-cap.gif)
 
 ## The Idea
 

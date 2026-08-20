@@ -44,6 +44,16 @@ describe("compiler", () => {
         expect(rule.body).toEqual([{ kind: "call", fn: "charge", args: [] }]);
     });
 
+    test("resolves modulo without issue", async () => {
+        const ir = await compile(`
+            rule "stock" when (robotId() % 2) == 0 { pickupIncomingDelivery() }
+            default { done } 
+        `);
+        expect(ir.rules).toHaveLength(1);
+        const rule = ir.rules[0]!;
+        expect(rule.description).toBe("stock");
+    });
+
     test("inlines let bindings and drops the LetDecl", async () => {
         const ir = await compile(`
             rule "r" when true {

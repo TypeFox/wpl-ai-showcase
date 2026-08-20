@@ -340,6 +340,10 @@ function evalBin(
             return (
                 asNumber(left, "'*' operand") * asNumber(right, "'*' operand")
             );
+        case "%":
+            return (
+                asNumber(left, "'%' operand") % asNumber(right, "'%' operand")
+            );
         case "/":
             return (
                 asNumber(left, "'/' operand") / asNumber(right, "'/' operand")
