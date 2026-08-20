@@ -1,48 +1,35 @@
 # Warehouse Robotics Simulation
 
-A showcase for **domain-specific AI**: an AI agent that reasons in
-warehouse-operations terms, reads live simulation telemetry, and edits a
-human-readable policy DSL to change how a fleet of robots behaves — with every
-edit gated by a real language server, and the results visible in a 3D
-simulation.
+A showcase demonstrating an AI agent that reasons in warehouse-operations terms, reads live simulation telemetry, and edits a Langium DSL to change how a fleet of robots behaves.
+Behavior is driven Warehouse Policy Language (WPL), which defines guarded rules with logic to apply generally to all robots.
+The application is available as an Electron app or regular web-app, in both cases backed by a server which is connected to via websocket.
+The server holds the harness implementation for LLM interactions when the user requests a change to the policy driving the simulation.
+Lastly, the simulation itself (although capable of being driven headlessly) is visualized in a WebGPU visual to get a sense of how things are running (as can be seen below).
 
 ![Standard simulation running with 8 robots, receiving and delivering orders per the default WPL program. On the left, an ongoing AI request to improve the DSL can be seen.](wpl-cap.gif)
 
-## The Idea
+## App Overview
 
 The app is split into two halves:
 
-- **Left — the AI workflow & control panel.** You ask for something in plain
-  language (e.g. _"orders are expiring — improve delivery"_). The AI observes
-  the running system, reasons about it, and rewrites the policy.
-- **Right — a tabbed surface** showing either the **3D warehouse simulation** or
-  the **Monaco policy editor**, with a metrics + diagnostics overlay. The pane
-  auto-switches to follow AI activity: to the editor when the policy changes
-  (watch the edit land), back to the sim when it runs (watch the effect).
+- **Left: the AI workflow & control panel.** You ask for something in plain
+  language (e.g. _"orders are expiring — improve delivery"_). The AI collects data from  the running system, reasons about it, and rewrites the policy.
+- **Right: simulation + editor**. This area can show either the **3D warehouse simulation** or the **Monaco policy editor**, with a metrics + diagnostics overlay. The pane allows the user to switch between the simulation or the editor as needed. When the underlying AI wants to make changes to the simulation, the interface is locked and switched as needed.
 
-The star of the demo is the AI grasping **syntax + semantics in connection to a
-running system** — not a generic optimizer behind a costume. Because the policy
-is a legible DSL, a non-expert can *see* the AI doing something both specialized
-and correct.
+The overall aspect here is that a harnessed AI is made capable in WPL's syntax and semantics, with respect to a running simulation.
+We provide tools so that the model, through the harness, can observe simulation state to not just guess whether changes match a user's expected request, but to actually verify them. What's quite nice is that the whole system can be reasoned in terms of the simulation performance, which makes it generally understandable to those who are unfamiliar with the domain as well.
 
 ## How It Works
 
-### The Policy DSL
+### The Policy DSL (WPL)
 
-A per-robot rule language. Each robot evaluates the rule set every tick to
-decide its own next action; order assignment emerges from robots competing via
-their rules rather than a central dispatcher.
+An overall rule language that governs all robots.
+Each robot evaluates the rule set every tick to  decide its own next action.
+Actions are then decided by each robot evaluating those rules, in the context of its environment, independently of other robots.
 
-- `when <guard>` + `if/else` + `let` bindings + boolean/comparison expressions +
-  typed function/action calls + `match`.
-- No loops, no user-defined functions, no user-defined types — iteration lives
-  at the scheduler level.
-- A hand-rolled type system with `Maybe<Target>` / `Maybe<Item>` option types,
-  where `match` is the **sole** eliminator. "Did the AI handle the no-charger
-  case?" is answerable by eye (is there a `none` arm?), and ill-typed edits fail
-  loudly via **LSP diagnostics**.
+Here's an example of a WPL program with 3 rules: one while running, one while fulfilling orders, and a default:
 
-```
+```wpl
 rule survive:
   when battery < 20%
   then match nearestFreeCharger() {
@@ -54,59 +41,49 @@ rule fulfill-urgent:
   when idle and pendingOrderCount() > 0
   then claim(nearestExpiringOrder())
 
-default: goTo(dock)
+default: park()
 ```
 
-The policy compiles (via Langium) to a strategy artifact the sim tick-loop
-reads, decoupling the simulation from grammar changes.
+The policy is ultimately compiled to a strategy artifact that the simulation reads.
 
 ### The Simulation
 
-A deterministic, tick-based warehouse on a quantized grid (~256×256), with the
-visual layer interpolating between tick states for smooth motion.
+A deterministic, tick-based warehouse on a quantized grid (32×32), with the
+visual layer interpolating between tick states for a visually smooth animation (although the underlying simulation is discrete).
+Overall the simulation has:
 
-- **8 robots**, sequential atomic ticks — no claim races, fully reproducible
-  given a fixed input stream.
-- **Two competing flows:** *put-away* (colored items arrive at input channels →
-  stored) and *fulfillment* (orders arrive with a TTL → located, picked, and
-  delivered before expiry).
-- **Engineered pressures** so no single policy wins everywhere: battery drain +
-  scarce chargers (3 < 8 robots), order TTLs, congestion from impassable robots,
-  storage placement.
-- **Four metric groups** (no single gameable headline score): orders/service,
-  battery health, throughput/flow balance, motion/congestion.
-- **Seeded input generator** — a pinned seed makes the policy change the only
-  variable for honest before/after comparison; a user-only reseed button lets a
-  presenter manufacture fresh conditions.
+- A number of robots are present (8 by default), driven by sequential atomic ticks to avoid races. This makes for fully reproducible results given a fixed input stream.
+- Input items gradually arrive to be stored and delivered in storage containers on the grid
+- Orders to be fulfilled come in with a TTL
+- Robots are given batteries with a constant drain and limited number of chargers
+- Robots can run out of power and die on the grid, creating obstacles
+- Metrics for performance via orders/service, average battery health, throughput/flow balance, and motion/congestion.
+- Seeded input generator, where a pinned seed makes the policy change the only variable for before/after comparison
 
 ### The AI Loop
 
-A conversational trigger drives a fixed, scripted workflow (not open-ended
-autonomy): **observe → read policy → plan → apply → wait → restart & observe.**
-The app owns the procedure; the agent owns the reasoning in the *plan* step, so
-reliability is model-independent.
+A conversational trigger drives a workflow to improve the WPL program. This follows the following steps: **observe → read policy → plan → apply → wait → restart & observe.**
+The app itself drives this procedure, but the agent owns the reasoning within the *plan* step, and can use tools and take several turns while building up a program.
 
-- Purpose-built agent loop calling the Claude API directly.
+- An agent loop calling the Claude API directly.
 - Small, sim-specific tool surface: `getTelemetrySummary`, `queryTelemetry`,
   `readPolicy`, `writePolicy`, `getDiagnostics`, `applyAndRestart`,
   `getDocumentation`.
-- A bounded self-correction sub-loop: propose policy → real LSP diagnostics →
-  fix → apply. The audience watches the AI write a policy, get a specific type
-  error, and correct itself.
+- A bounded self-correction sub-loop. Which works like so: propose policy -> get LSP diagnostics ->
+  fix -> apply (repeat as needed). The user then watches the AI write a policy, get a specific type
+  error, and correct itself from the UI side of things.
 
 ## Tech Stack
 
-- **Electron** desktop app (so the AI runs without burning browser tokens),
-  plus a **web** target sharing the same renderer and harness client
+- **Electron** desktop app plus a **web** target sharing the same renderer and harness client
 - **React** + **TypeScript**, organized as an npm workspaces monorepo
 - **Monaco** editor with **Langium** language server
 - **WebGPU** 3D renderer, fixed isometric/overhead camera
-- **Node-only harness** (sim + AI loop) behind a **WebSocket/JSON-RPC** seam
-  (ADR-0017), forked as a sidecar by the Electron main process
+- **Node-only harness** (sim + AI loop) behind a **WebSocket/JSON-RPC** connection, forked as a sidecar by the Electron main process on start
 
 ## Getting Started
 
-Requires Node.js (see [`.nvmrc`](./.nvmrc)).
+Requires Node.js (see [`.nvmrc`](./.nvmrc)) for the current pinned version.
 
 ```bash
 npm install               # install all workspace dependencies
@@ -121,19 +98,19 @@ npm run dev:web -w wpl-app  # launch the web target via Vite
 
 `npm run dev -w wpl-app` opens the two-pane shell: the left AI/control panel and
 the right tabbed surface toggling between the 3D simulation (a WebGPU canvas)
-and the Monaco policy editor. The sim, DSL semantics, and AI loop are
-placeholders at this stage — the scaffold establishes the seams every later
-slice plugs into.
+and the Monaco policy editor.
 
-Linting is oxlint (ADR-0018), run in a single root pass with `npm run lint`.
-Formatting is Biome (ADR-0019): `npm run format` checks and `npm run format:fix`
+The AI workflow calls the Anthropic API, so be sure to set `ANTHROPIC_API_KEY` before proceeding (the harness will attempt to load a `.env` via dotenvx) before triggering an AI request.
+
+Linting is done via oxlint, run in a single root pass with `npm run lint`.
+Formatting is Biome: `npm run format` checks and `npm run format:fix`
 applies 4-space formatting across the repo, configured by `biome.json` at the
-root. Biome runs as a formatter only — the linter is left disabled so oxlint
-stays the sole linter.
+root.
+Biome runs as a formatter only by the way, as oxlint is the dedicated linter.
 
 ## Project Layout
 
-An npm workspaces monorepo — each package is a focused piece of the stack.
+Everything is laid out as npm workspaces in a monorepo, with each package focused on a piece of the stack.
 
 | Path                          | What it is                                                        |
 | ----------------------------- | ---------------------------------------------------------------- |
@@ -141,19 +118,10 @@ An npm workspaces monorepo — each package is a focused piece of the stack.
 | `packages/harness-server/`    | `wpl-harness-server` — Node-only sim + AI loop + tools; WS/JSON-RPC server + sidecar bin |
 | `packages/harness-client/`    | `wpl-harness-client` — shared DOM WebSocket client for both targets |
 | `packages/app/`               | `wpl-app` — the React app (Electron main/preload/renderer + web target) |
+| `packages/ls-worker/`         | `ls-worker` — WPL language server bundled as a standalone worker for the in-browser Monaco editor |
 | `packages/cli/`               | `wpl-cli` — command-line entry to the DSL toolchain              |
-| `packages/extension/`         | `vscode-warehouse-policy-language` — the VS Code extension       |
+| `packages/extension/`         | `wpl-language-extension` — the VS Code extension (displayName: `warehouse-policy-language`) |
 | `docs/`                       | Technical docs; `docs/adr/` holds the decision records           |
-| `IMPL-PART-2-RESOLVED.md`     | **Design of record** — the resolved Slot 2 design                |
-| `IMPL-PART-2.md`              | Original rough dictation (superseded, kept for ref)              |
-| `CLAUDE.md`                   | Instructions for AI coding agents on this project                |
-
-## Development
-
-This project tracks work with **[beads](https://github.com/gastownhall/beads)**
-(`bd`) rather than markdown TODO lists. Run `bd ready` to find available work
-and `bd prime` for the full workflow reference. See `CLAUDE.md` for the agent
-conventions.
 
 ## Application Design Records
 
