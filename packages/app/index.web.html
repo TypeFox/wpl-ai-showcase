@@ -5,10 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <!--
       the monaco-languageclient / @codingame VS Code API layer needs a looser
-      CSP than the rest of the app: 'unsafe-eval' to instantiate the oniguruma
-      TextMate WASM, and data:/blob: in connect-src for its in-memory virtual
-      filesystem (language configuration, theme, and extension resources are
-      served as data: URIs). Highlighting silently fails without these.
+      CSP than the rest of the app
     -->
     <meta
       http-equiv="Content-Security-Policy"

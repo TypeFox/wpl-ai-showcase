@@ -62,16 +62,23 @@ Overall the simulation has:
 
 ### The AI Loop
 
-A conversational trigger drives a workflow to improve the WPL program. This follows the following steps: **observe → read policy → plan → apply → wait → restart & observe.**
-The app itself drives this procedure, but the agent owns the reasoning within the *plan* step, and can use tools and take several turns while building up a program.
+A conversational trigger drives a workflow to improve the WPL program. This follows the following steps:
 
-- An agent loop calling the Claude API directly.
+1. Observe sim state
+2. Read current policy
+3. Plan and write up a WPL policy
+4. Apply the change
+5. Restart & observe
+
+The app itself drives this procedure, but the agent is free to reason and work within the *plan* step. It can use tools and take several turns while building up a WPL program to fulfill the given request.
+
+Overall, the loop has the following features:
+
+- Default integration with Anthropic as the provider (but can be changed)
 - Small, sim-specific tool surface: `getTelemetrySummary`, `queryTelemetry`,
   `readPolicy`, `writePolicy`, `getDiagnostics`, `applyAndRestart`,
   `getDocumentation`.
-- A bounded self-correction sub-loop. Which works like so: propose policy -> get LSP diagnostics ->
-  fix -> apply (repeat as needed). The user then watches the AI write a policy, get a specific type
-  error, and correct itself from the UI side of things.
+- A bounded self-correction loop. This give the agent a fixed number of turns to correct for diagnostics and other issues, before returning a policy (or failing to do so)
 
 ## Tech Stack
 
@@ -102,11 +109,9 @@ and the Monaco policy editor.
 
 The AI workflow calls the Anthropic API, so be sure to set `ANTHROPIC_API_KEY` before proceeding (the harness will attempt to load a `.env` via dotenvx) before triggering an AI request.
 
-Linting is done via oxlint, run in a single root pass with `npm run lint`.
-Formatting is Biome: `npm run format` checks and `npm run format:fix`
-applies 4-space formatting across the repo, configured by `biome.json` at the
-root.
-Biome runs as a formatter only by the way, as oxlint is the dedicated linter.
+Linting is done with [Oxlint](https://oxc.rs/docs/guide/usage/linter), which is run in a single pass from root with `npm run lint`.
+
+Formatting is done with [BiomeJS](https://biomejs.dev/) via `npm run format`, and formatting issues can be auto-fixed with `npm run format:fix`.
 
 ## Project Layout
 
@@ -114,13 +119,13 @@ Everything is laid out as npm workspaces in a monorepo, with each package focuse
 
 | Path                          | What it is                                                        |
 | ----------------------------- | ---------------------------------------------------------------- |
-| `packages/language/`          | `wpl-language` — the Langium policy DSL (grammar, services, generated parser) |
-| `packages/harness-server/`    | `wpl-harness-server` — Node-only sim + AI loop + tools; WS/JSON-RPC server + sidecar bin |
-| `packages/harness-client/`    | `wpl-harness-client` — shared DOM WebSocket client for both targets |
-| `packages/app/`               | `wpl-app` — the React app (Electron main/preload/renderer + web target) |
-| `packages/ls-worker/`         | `ls-worker` — WPL language server bundled as a standalone worker for the in-browser Monaco editor |
-| `packages/cli/`               | `wpl-cli` — command-line entry to the DSL toolchain              |
-| `packages/extension/`         | `wpl-language-extension` — the VS Code extension (displayName: `warehouse-policy-language`) |
+| `packages/language/`          | `wpl-language`: the Langium policy DSL (grammar, services, generated parser) |
+| `packages/harness-server/`    | `wpl-harness-server`: Node-only sim + AI loop + tools; WS/JSON-RPC server + sidecar bin |
+| `packages/harness-client/`    | `wpl-harness-client`: shared DOM WebSocket client for both targets |
+| `packages/app/`               | `wpl-app`: the React app (Electron main/preload/renderer + web target) |
+| `packages/ls-worker/`         | `ls-worker`: WPL language server bundled as a standalone worker for the in-browser Monaco editor |
+| `packages/cli/`               | `wpl-cli`: command-line entry to the DSL toolchain              |
+| `packages/extension/`         | `wpl-language-extension`: the VS Code extension (displayName: `warehouse-policy-language`) |
 | `docs/`                       | Technical docs; `docs/adr/` holds the decision records           |
 
 ## Application Design Records

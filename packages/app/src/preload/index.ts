@@ -2,9 +2,7 @@ import { contextBridge } from "electron";
 
 /**
  * Read the harness sidecar port from the launch arguments injected by the main
- * process (`--harness-port=<n>`). This is static configuration, NOT a channel
- * to the harness: the renderer still reaches the harness exclusively over the
- * WebSocket seam (ADR-0017), never over Electron IPC.
+ * process (`--harness-port=<n>`).
  *
  * @returns the port number, or undefined if not provided
  */
@@ -19,10 +17,7 @@ function readHarnessPort(): number | undefined {
     return undefined;
 }
 
-// the preload script bridges a minimal, explicit API into the renderer. It
-// exposes the process versions (diagnostics) and the harness sidecar port so
-// the renderer's WebSocket client knows where to connect. The seven AI tools
-// never cross this bridge — they stay server-internal behind the WS seam.
+// simple API to pass along to the renderer
 const api = {
     versions: {
         electron: process.versions.electron,

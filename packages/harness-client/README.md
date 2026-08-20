@@ -1,48 +1,72 @@
 # The harness client package
 
-The **shared WebSocket client** for the harness seam (see
-[ADR-0017](../../docs/adr/0017-harness-behind-ws-rpc-seam-thin-clients.md)). This
-exact module is imported **identically** by both thin clients — the standalone
-web front-end and the Electron renderer. The only per-target difference is the
-URL passed to `createHarnessClient`; there is no per-platform IPC layer, and the
-renderer has **no** `window.electron.harness.*` shortcut, ever.
+The **shared WebSocket client** for the harness server. This
+exact module is imported by both thin clients: the standalone
+web front-end and the Electron renderer.
+The only per-target difference is the URL passed to `createHarnessClient`.
+Beyond that there is no per-platform IPC layer.
 
-The client talks to the [`wpl-harness-server`](../harness-server) server over a browser-native
-`WebSocket`. It imports the protocol contract from that package **type-only** (via
-`wpl-harness-server/protocol`), plus the pure `encode`/`decode` helpers, so no node code
-or the `ws` dependency ever leaks into the browser bundle. This is the one place
-in the harness family that touches the DOM (the `WebSocket` global), which is why
-its compiler config enables the `DOM` lib while the server package stays DOM-free.
+The client talks to the [`wpl-harness-server`](../harness-server) server over a
+browser-native `WebSocket`. For that, this package depends on the wpl harness server for the protocol contract
+only (types plus the pure `encode`/`decode` helpers).
 
-## What's in the folder?
-
-- [package.json](./package.json) - The manifest. Depends on `wpl-harness-server` for the
-  protocol contract (types only).
-- [tsconfig.src.json](./tsconfig.src.json) - The emitting compiler config. Unlike
-  the [base config](../../tsconfig.json) it enables the `DOM` lib so the native
-  `WebSocket` global is typed; it references `wpl-harness-server` for build ordering.
-- [tsconfig.test.json](./tsconfig.test.json) - Compiler config for the unit tests.
-- [tsconfig.json](./tsconfig.json) - Config required for proper VSCode behavior.
-- [src/index.ts](src/index.ts) - `createHarnessClient(url)`: opens the socket,
-  exposes the coarse control verbs (`startRun`/`stopRun`/`getState`), a
-  `subscribe` event stream, connection-status changes, and `close`. Requests are
-  correlated to responses by id. The socket is injectable so the framing and
-  correlation logic is unit-testable without a real network.
-- [test/client.test.ts](test/client.test.ts) - Framing, id-correlation, error
-  propagation, and event delivery, driven against a controllable fake socket.
-
-## Instructions
+## Usage
 
 Build with `npm run build` and test with `npm test`.
 
-Typical usage from a thin client:
+Create a client by pointing it at the harness server URL.
+It should connect, and correlate each request to its response, so you can `await` those steps directly:
 
 ```ts
 import { createHarnessClient } from "wpl-harness-client";
 
 const client = createHarnessClient("ws://localhost:8787", {
-  onStatusChange: (status) => console.log(status),
+    onStatusChange: (status) => console.log(status)
+    // "connecting" | "connected" | "disconnected"
 });
-client.subscribe((event) => console.log("tick", event.state));
+
+// stream server state and events
+// (returns an unsubscribe function)
+const unsubscribe = client.subscribe((event) =>
+  console.log("event", event));
+
 await client.startRun();
+// and later...
+await client.stopRun();
+unsubscribe();
+client.close();
 ```
+
+Frames sent before the socket is opened are buffered and flushed on connect, so you can subscribe and make calls right away without waiting for the `"connected"` state.
+
+### Control verbs
+
+All verbs resolve with the updated `HarnessState` unless noted otherwise.
+
+Run control:
+
+- `startRun()`: begin a run.
+- `stopRun()`: halt the current run.
+- `restartRun()`: discard the run and replay on the pinned seed, keeping the
+  presenter's scenario edits.
+- `resetRun()`: restore the shipped defaults (dials, seed, strategy) and start
+  fresh, discarding the presenter's edits.
+- `getState()`: fetch the current state without changing anything.
+
+Presenter dials (just for the user):
+
+- `setScenario(config)`: update the scenario dials (takes effect on next start).
+- `setSpeed(config)`: set the tick interval (takes effect on next restart).
+- `reseed()`: re-roll the pinned seed for a fresh workload.
+
+Policy and AI:
+
+- `applyPolicy(params)`: compile and install a WPL policy as the live strategy . Resolves with an `ApplyPolicyResult`. On success the new strategy takes effect on the next restart. On failure the last-good strategy stays live and the result carries diagnostics explaining what blocked it.
+- `requestImprovement(params)`: run one scripted improvement pass for the user's request. Resolves with the before/after findings report. Phase transitions arrive out-of-band as `workflow` events on the `subscribe` stream.
+- `cancelImprovement()`: cancel the in-flight improvement pass. Responds promptly
+  (and is a no-op ack when nothing is running), the cancelled pass resolves its
+  `requestImprovement` promise, and an `agentCancelled` event arrives on the stream.
+
+### Testing
+
+The socket is injectable via `options.socketFactory`, so the framing and id-matching logic can be operated against a fake socket without a network.

@@ -7,7 +7,7 @@ import { app, BrowserWindow } from "electron";
 const currentDir = dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
 
-/** The forked harness sidecar process, so it can be torn down on quit. */
+/** The forked harness sidecar process, can be torn down on quit. */
 let harnessProcess: ChildProcess | undefined;
 
 /**

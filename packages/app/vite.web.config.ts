@@ -4,10 +4,7 @@ import react from "@vitejs/plugin-react";
 import importMetaUrlPlugin from "@codingame/esbuild-import-meta-url-plugin";
 
 // the web entry HTML is named index.web.html to keep it distinct from the
-// Electron renderer's index.html. rollupOptions.input handles that for the
-// build, but the dev server resolves "/" against root/index.html — which does
-// not exist — and 404s. this middleware rewrites "/" to the real entry so the
-// dev server serves the same HTML the build produces.
+// Electron renderer's index.html.
 function serveWebEntry(): Plugin {
     return {
         name: "serve-web-entry",
@@ -22,10 +19,7 @@ function serveWebEntry(): Plugin {
     };
 }
 
-// plain Vite build for the standalone web thin client (ADR-0017), separate from
-// electron-vite. It serves the same renderer source as the Electron renderer —
-// mounting the identical App via web-main.tsx — so the two targets share one
-// component tree and one harness client.
+// plain Vite build for the standalone web thin client
 export default defineConfig({
     root: resolve(__dirname),
     server: { port: 5178 },

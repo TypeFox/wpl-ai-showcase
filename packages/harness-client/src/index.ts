@@ -14,12 +14,6 @@ import {
     type WireWorkflowResult,
 } from "wpl-harness-server/protocol";
 
-// the ONE shared WebSocket client for the harness seam (ADR-0017). This exact
-// module is imported identically by the web front-end and the Electron
-// renderer; the only per-target difference is the URL passed in. It depends on
-// the protocol contract (type-only for the shapes, plus the pure encode/decode
-// helpers) and the browser-native `WebSocket` global — nothing node/electron.
-
 /** The connection lifecycle status surfaced to the UI. */
 export type ConnectionStatus = "connecting" | "connected" | "disconnected";
 
