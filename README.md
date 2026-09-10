@@ -96,7 +96,7 @@ Requires Node.js (see [`.nvmrc`](./.nvmrc)) for the current pinned version.
 npm install               # install all workspace dependencies
 npm run build             # tsc -b, then build every workspace
 npm run lint              # oxlint across the whole repo
-npm run format            # biome format check (CI)
+npm run format            # biome format check
 npm run format:fix        # biome format, applied in place
 npm test                  # run the vitest suites across workspaces
 npm run dev -w wpl-app    # launch the Electron app (two-pane shell)

@@ -31,3 +31,6 @@ out/
 syntaxes/
 *.tsbuildinfo
 *.vsix
+
+# ignore the agents config dir
+.agents

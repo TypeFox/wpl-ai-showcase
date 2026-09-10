@@ -102,13 +102,13 @@ fn currentCharge(): Number
 fn isCharging(): Bool
 
 /**
- * Whether we currently hold a charger reservation: \`charge()\` has claimed a
- * charger for us and we are either walking to it or connected to it. Unlike
- * \`isCharging()\` (true only once connected and refilling), this stays true
- * across the whole approach. Use it to gate charger seeking so a robot that has
- * already reserved a charger keeps \`charge()\`-ing toward it instead of
- * re-querying \`nearestFreeCharger()\` — which is non-reserving and may report
- * none while chargers are contended.
+ * Whether we currently hold a charger reservation: \`reserveCharger()\` has
+ * claimed a charger for us and we are either walking to it or connected to it.
+ * Unlike \`isCharging()\` (true only once connected and refilling), this stays
+ * true across the whole approach. Use it to gate charger seeking so a robot
+ * that has already reserved a charger keeps \`charge()\`-ing toward it instead
+ * of re-querying \`nearestFreeCharger()\` — which is non-reserving and may
+ * report none while chargers are contended.
  * @returns true if the robot has reserved (or occupies) a charger
  */
 fn hasChargerReserved(): Bool

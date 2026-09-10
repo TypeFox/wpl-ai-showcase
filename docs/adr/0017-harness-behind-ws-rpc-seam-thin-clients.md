@@ -1,5 +1,6 @@
 ---
 status: accepted
+supersedes: ADR-0002
 ---
 
 # Harness runs behind a WebSocket/JSON-RPC seam; web and Electron are both thin clients

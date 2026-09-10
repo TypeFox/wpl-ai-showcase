@@ -9,7 +9,7 @@
     "main": "./out/main/index.js",
     "scripts": {
         "clean": "npm run clean --workspaces",
-        "build": "tsc -b tsconfig.build.json --verbose && npm run build --workspace=wpl-language-extension",
+        "build": "npm run --workspace=wpl-language langium:generate && tsc -b tsconfig.build.json --verbose && npm run build --workspace=wpl-language-extension",
         "build:core": "npm run build --workspace=wpl-language --workspace=wpl-cli --workspace=wpl-language-extension --workspace=wpl-harness-client --workspace=wpl-harness-server",
         "build:app": "npm run build --workspace=wpl-app",
         "start": "npm run dev --workspace=wpl-app",

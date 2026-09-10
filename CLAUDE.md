@@ -51,8 +51,7 @@ npm run typecheck -w wpl-app    # tsc --noEmit
 npm run langium:generate -w wpl-language   # regenerate parser/AST from wpl.langium
 ```
 
-The generated Langium code under `packages/language/src/generated/` is committed
-so tests and typecheck run standalone; `langium:generate` regenerates it.
+The generated Langium code under `packages/language/src/generated/` is not committed, but will be generated from a top level `npm run build`.
 
 **Linting is oxlint (ADR-0018).** ESLint, typescript-eslint, and their plugins
 are gone; the repo lints in a single root pass via `npm run lint` (`oxlint`)
@@ -106,7 +105,7 @@ serves both the Electron and web targets:
 
 ## Conventions & Patterns
 
-- Coding standards live in `.sandcastle/CODING_STANDARDS.md` — strict TypeScript,
+- Coding standards should adhere to strict TypeScript,
   named exports, JSDoc on public functions, `eqeqeq`, no `any`, curly braces on
   every `if`, `for..of` over `.forEach`.
 - Keep pure logic (state machines, transforms) out of `.tsx` components so it is
