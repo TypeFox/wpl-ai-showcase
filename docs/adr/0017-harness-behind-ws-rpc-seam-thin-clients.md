@@ -43,3 +43,40 @@ whichever fits a given audience (some clients want a web app, some want a local 
 - ADR-0012's "must run in a trusted local process" still holds — that process is now this
   server. The web target is unblocked but its polish is scheduled per-audience (world "A,
   don't exclude B": we build the capability now, present the second target on demand).
+
+## The one carve-out: `wpl-harness-server/protocol`, type-only
+
+The seam is a **runtime** boundary, not a compile-time one. The wire messages have to
+be described somewhere, and that description is authored on the server side in
+`packages/harness-server/src/protocol.ts` (exported as the `wpl-harness-server/protocol`
+subpath). The renderer imports those shapes — `HarnessState`, `LogEvent`, `GridDims`,
+`RobotState`, `WireWorkflowResult`, `WorkflowPhaseName` and friends — with
+`import type`, so nothing survives into the emitted bundle. `wpl-harness-server` is
+therefore a `dependency` of `wpl-app`, and that is intended, not an accident to be
+tidied away.
+
+The rule, stated precisely:
+
+- **Allowed:** `import type { … } from "wpl-harness-server/protocol"` anywhere in the
+  renderer. Type-only, erased at build, one duplicated definition avoided.
+- **Forbidden:** any *value* import from `wpl-harness-server`, and any import at all
+  (type or value) from a path other than `/protocol` — `session`, `server`, the sim, the
+  workflow, the seven ADR-0012 tools. Those are server internals; pulling one in drags
+  Node built-ins and the Claude API loop into the browser bundle and re-opens the seam
+  this ADR closes.
+- `packages/app/src/main/` resolving `wpl-harness-server/bin/harness.js` to spawn the
+  sidecar is the main process doing its job, not the renderer crossing the seam.
+
+The alternative — mirroring the wire types by hand in the renderer, or hoisting them
+into a fourth shared package — was rejected as ceremony. Two hand-maintained copies of
+the same wire contract drift silently, and a `wpl-protocol` package earns its keep only
+once a non-TypeScript client exists.
+
+This is enforced, not merely documented: an `overrides` entry in `.oxlintrc.json` scopes
+`no-restricted-imports` to `packages/app/src/renderer/**` with two pattern groups — the
+non-`/protocol` paths banned outright, and `/protocol` banned except under
+`allowTypeImports`. So a value import, or any reach into a server internal, fails
+`npm run lint`. The groups **enumerate** the banned paths rather than writing
+`"wpl-harness-server/*"` with a `"!wpl-harness-server/protocol"` negation: in oxlint a
+negation exempts that path from *every* pattern in the rule, which would have silently
+re-permitted the value import the second group exists to catch.

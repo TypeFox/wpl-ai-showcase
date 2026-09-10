@@ -26,5 +26,33 @@
         "typescript/no-explicit-any": "warn",
         "react/rules-of-hooks": "error",
         "react/exhaustive-deps": "warn"
-    }
+    },
+    "overrides": [
+        {
+            "files": ["packages/app/src/renderer/**"],
+            "rules": {
+                "no-restricted-imports": [
+                    "error",
+                    {
+                        "patterns": [
+                            {
+                                "group": [
+                                    "wpl-harness-server",
+                                    "wpl-harness-server/bin/*",
+                                    "wpl-harness-server/out/*",
+                                    "wpl-harness-server/src/*"
+                                ],
+                                "message": "ADR-0017: the renderer reaches the harness only over WS via wpl-harness-client. The sole exception is `import type` from 'wpl-harness-server/protocol'."
+                            },
+                            {
+                                "group": ["wpl-harness-server/protocol"],
+                                "allowTypeImports": true,
+                                "message": "ADR-0017: 'wpl-harness-server/protocol' is type-only in the renderer. A value import pulls server internals into the browser bundle."
+                            }
+                        ]
+                    }
+                ]
+            }
+        }
+    ]
 }

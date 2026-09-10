@@ -110,6 +110,11 @@ serves both the Electron and web targets:
   every `if`, `for..of` over `.forEach`.
 - Keep pure logic (state machines, transforms) out of `.tsx` components so it is
   directly testable; components stay thin.
-- The renderer reaches the harness **only** over WS via `wpl-harness-client` —
-  never import server internals or the AI tools into the renderer (ADR-0017).
+- The renderer reaches the harness **only** over WS via `wpl-harness-client` — no
+  value imports of `wpl-harness-server`, and no imports of the sim, the workflow, or
+  the AI tools (ADR-0017). The one carve-out is `import type { … } from
+  "wpl-harness-server/protocol"`: that subpath is the authored home of the wire types
+  and type imports are erased at build, so those imports are correct — leave them
+  alone. `no-restricted-imports` in `.oxlintrc.json` enforces exactly that shape over
+  `packages/app/src/renderer/**`.
 - Respect the ADRs in `docs/adr/` before changing anything they cover.
