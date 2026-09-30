@@ -126,7 +126,11 @@ Everything is laid out as npm workspaces in a monorepo, with each package focuse
 | `packages/ls-worker/`         | `ls-worker`: WPL language server bundled as a standalone worker for the in-browser Monaco editor |
 | `packages/cli/`               | `wpl-cli`: command-line entry to the DSL toolchain              |
 | `packages/extension/`         | `wpl-language-extension`: the VS Code extension (displayName: `warehouse-policy-language`) |
-| `docs/`                       | Technical docs; `docs/adr/` holds the decision records           |
+| `docs/`                       | Technical docs; `docs/adr/` holds the decision records, `docs/DEVLOG-OVERVIEW/` is a devlog write-up |
+
+## How This Was Built
+
+**[docs/DEVLOG-OVERVIEW](./docs/DEVLOG-OVERVIEW.md)** documents the *techniques* behind this project. It goes over how a customer request turns into a design, how that was decomposed and executed on.
 
 ## Application Design Records
 
