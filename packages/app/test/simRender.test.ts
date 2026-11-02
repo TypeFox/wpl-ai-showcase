@@ -530,6 +530,21 @@ describe("computeIsoCamera", () => {
             expect(p.z).toBeLessThanOrEqual(1);
         }
     });
+
+    test("the footprint's back corner stays strictly in front of the far plane", () => {
+        // the footprint slab reaches (-1, -1) and dips below the ground; depth
+        // 1 would fail depthCompare "less" against the cleared depth of 1.
+        const cam = computeIsoCamera(grid, width, height);
+        const footprint = buildFootprintBox(grid);
+        const backCorner = project(
+            cam.viewProj,
+            footprint.cx - footprint.hx,
+            footprint.cy - footprint.hy,
+            footprint.base,
+        );
+        expect(backCorner.z).toBeGreaterThan(0);
+        expect(backCorner.z).toBeLessThan(1);
+    });
 });
 
 describe("projectRobotLabels", () => {

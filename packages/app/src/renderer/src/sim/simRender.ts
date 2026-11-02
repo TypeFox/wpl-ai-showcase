@@ -270,7 +270,12 @@ export function computeIsoCamera(
 
     // depth: order boxes front-to-back by (worldX + worldY + height). Normalize
     // into [0, 1] over the grid's diagonal plus headroom for the tallest stack.
-    const depthSpan = grid.width + grid.height + 8 || 1;
+    // geometry also reaches behind the origin (the footprint slab extends to
+    // (-1, -1) and sits below the ground, cells span ±0.5 around their center),
+    // so shift depth by a back margin; without it the grid's top corner lands
+    // on or past the far plane and is clipped.
+    const depthBackMargin = 4;
+    const depthSpan = grid.width + grid.height + 8 + depthBackMargin;
     const dz = 1 / depthSpan;
 
     // screen position for a world point (wx, wy, wz):
@@ -288,7 +293,7 @@ export function computeIsoCamera(
     // column-major 4x4. Rows shown as comments for clarity.
     // clipX = sx*tile*wx  - sx*tile*wy  + 0*wz  + (sx*ox - 1)
     // clipY = -sy*half*wx - sy*half*wy  + sy*zLift*wz + (1 - sy*oy)
-    // clipZ = -dz*wx      - dz*wy       - dz*wz + 1
+    // clipZ = -dz*wx      - dz*wy       - dz*wz + (1 - dz*margin)
     // clipW = 1
     const m00 = sx * tile;
     const m10 = -sx * tile;
@@ -302,7 +307,7 @@ export function computeIsoCamera(
     const m02 = -dz;
     const m12 = -dz;
     const m22 = -dz;
-    const m32 = 1;
+    const m32 = 1 - dz * depthBackMargin;
 
     // column-major: [col0(x,y,z,w), col1, col2, col3]
     const viewProj: number[] = [
