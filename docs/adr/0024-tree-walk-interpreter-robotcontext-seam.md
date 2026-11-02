@@ -4,7 +4,7 @@ status: accepted
 
 # The strategy artifact is an AST-shaped tree walked by an interpreter behind a `RobotContext` seam
 
-ADR-0015 decided *that* the policy compiles to a JSON strategy artifact and that queries/actions bind to real sim operations; it left *how* the artifact is shaped and executed open. This ADR resolves that (beads issue nkx): the artifact is an **AST-shaped tree** — rules → statements → nested expression nodes, a near-1:1 lowering of the Langium AST — and the sim executes it with a small **recursive tree-walker** (`execStmt` + `evalExpr`), not a flattened instruction stream, a stack/bytecode VM, or synthesized JS run through `eval`/`new Function`.
+ADR-0015 decided *that* the policy compiles to a JSON strategy artifact and that queries/actions bind to real sim operations; it left *how* the artifact is shaped and executed open. This ADR resolves that: the artifact is an **AST-shaped tree** — rules → statements → nested expression nodes, a near-1:1 lowering of the Langium AST — and the sim executes it with a small **recursive tree-walker** (`execStmt` + `evalExpr`), not a flattened instruction stream, a stack/bytecode VM, or synthesized JS run through `eval`/`new Function`.
 
 The interpreter depends only on a narrow **`RobotContext` interface** — the sim implements it; queries return plain values / a tagged `Maybe`, actions call into existing sim primitives. The interpreter does not import `WarehouseSim` and can be unit-tested against a fake context with no sim standing up.
 

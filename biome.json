@@ -9,7 +9,6 @@
             "!**/coverage/**",
             "!**/generated/**",
             "!.sandcastle/**",
-            "!.beads/**",
             "!packages/language/syntaxes/wpl.tmLanguage.json",
             "!packages/extension/syntaxes/wpl.tmLanguage.json"
         ]

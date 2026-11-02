@@ -1,10 +1,4 @@
 
-# Beads / Dolt files (added by bd init)
-.dolt/
-*.db
-.beads-credential-key
-.beads/proxieddb/
-
 .env
 .env.keys
 
@@ -17,8 +11,6 @@ dist/
 .vite/
 coverage/
 
-# Don't track beads in this project (local-only issue tracking)
-.beads/
 
 
 .vscode/*
