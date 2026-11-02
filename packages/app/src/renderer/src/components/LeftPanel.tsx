@@ -80,9 +80,14 @@ export function LeftPanel({
         }
     };
 
-    // Cmd/Ctrl+Enter submits; plain Enter inserts a newline (multi-line input).
+    // Enter submits; Shift+Enter inserts a newline. IME composition is left
+    // alone so confirming a candidate never fires a pass.
     const onKeyDown = (event: React.KeyboardEvent): void => {
-        if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+        if (
+            event.key === "Enter" &&
+            !event.shiftKey &&
+            !event.nativeEvent.isComposing
+        ) {
             event.preventDefault();
             void submit();
         }
@@ -137,27 +142,27 @@ export function LeftPanel({
                         onChange={(event) => setRequest(event.target.value)}
                         onKeyDown={onKeyDown}
                     />
-                    {busy ? (
-                        // while a pass is in flight the same control cancels it —
-                        // a plain button (not submit) so it never re-fires a pass.
-                        <button
-                            type="button"
-                            className="ask-agent-submit ask-agent-cancel"
-                            data-testid="ask-agent-cancel"
-                            onClick={() => cancelImprovement()}
+                    <div className="ask-agent-footer">
+                        <span
+                            className="ask-agent-hint"
+                            data-testid="ask-agent-hint"
                         >
-                            Cancel
-                        </button>
-                    ) : (
-                        <button
-                            type="submit"
-                            className="ask-agent-submit"
-                            data-testid="ask-agent-submit"
-                            disabled={!canSubmit}
-                        >
-                            Ask the agent
-                        </button>
-                    )}
+                            <kbd>Enter</kbd> to send, <kbd>Shift</kbd> +{" "}
+                            <kbd>Enter</kbd> for a new line
+                        </span>
+                        {busy ? (
+                            // while a pass is in flight this cancels it; a plain
+                            // button (not submit) so it never re-fires a pass.
+                            <button
+                                type="button"
+                                className="ask-agent-cancel"
+                                data-testid="ask-agent-cancel"
+                                onClick={() => cancelImprovement()}
+                            >
+                                Cancel
+                            </button>
+                        ) : null}
+                    </div>
                     {error !== null ? (
                         <p className="ask-agent-error" role="alert">
                             {error}

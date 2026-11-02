@@ -64,6 +64,11 @@ function DraftProbe(): React.JSX.Element {
     return <span data-testid="draft-probe">{policySource}</span>;
 }
 
+// submit the request the way a user does: plain Enter in the input.
+function pressEnter(): void {
+    fireEvent.keyDown(screen.getByTestId("ask-agent-input"), { key: "Enter" });
+}
+
 function renderPanel(): void {
     render(
         <HarnessProvider>
@@ -83,22 +88,13 @@ afterEach(() => {
 });
 
 describe("LeftPanel ask-agent input", () => {
-    it("disables submit until the request is non-empty", () => {
+    it("does not submit a blank request", () => {
         renderPanel();
-        const submit = screen.getByTestId(
-            "ask-agent-submit",
-        ) as HTMLButtonElement;
-        expect(submit.disabled).toBe(true);
-
         fireEvent.change(screen.getByTestId("ask-agent-input"), {
             target: { value: "  " },
         });
-        expect(submit.disabled).toBe(true);
-
-        fireEvent.change(screen.getByTestId("ask-agent-input"), {
-            target: { value: "improve delivery" },
-        });
-        expect(submit.disabled).toBe(false);
+        pressEnter();
+        expect(calls).toHaveLength(0);
     });
 
     it("fires requestImprovement with the trimmed request and default policy source", async () => {
@@ -106,7 +102,7 @@ describe("LeftPanel ask-agent input", () => {
         fireEvent.change(screen.getByTestId("ask-agent-input"), {
             target: { value: "  improve delivery  " },
         });
-        fireEvent.click(screen.getByTestId("ask-agent-submit"));
+        pressEnter();
 
         await waitFor(() => expect(calls).toHaveLength(1));
         expect(calls[0]).toEqual({
@@ -121,11 +117,10 @@ describe("LeftPanel ask-agent input", () => {
             "ask-agent-input",
         ) as HTMLTextAreaElement;
         fireEvent.change(input, { target: { value: "improve delivery" } });
-        fireEvent.click(screen.getByTestId("ask-agent-submit"));
+        pressEnter();
 
-        // in flight: input disabled and the submit control becomes Cancel.
+        // in flight: input disabled and a Cancel control appears.
         await waitFor(() => expect(input.disabled).toBe(true));
-        expect(screen.queryByTestId("ask-agent-submit")).toBeNull();
         expect(screen.getByTestId("ask-agent-cancel").textContent).toBe(
             "Cancel",
         );
@@ -133,8 +128,8 @@ describe("LeftPanel ask-agent input", () => {
         deferredResolve?.({ reportText: "before/after" });
         await waitFor(() => expect(input.value).toBe(""));
         expect(input.disabled).toBe(false);
-        // back to the Ask control once the pass completes.
-        expect(screen.getByTestId("ask-agent-submit")).not.toBeNull();
+        // Cancel goes away once the pass completes.
+        expect(screen.queryByTestId("ask-agent-cancel")).toBeNull();
     });
 
     it("the Cancel control cancels the in-flight pass", async () => {
@@ -143,16 +138,16 @@ describe("LeftPanel ask-agent input", () => {
             "ask-agent-input",
         ) as HTMLTextAreaElement;
         fireEvent.change(input, { target: { value: "improve delivery" } });
-        fireEvent.click(screen.getByTestId("ask-agent-submit"));
+        pressEnter();
 
         const cancel = await screen.findByTestId("ask-agent-cancel");
         fireEvent.click(cancel);
         expect(cancelCalls).toBe(1);
 
-        // the pass resolves (cancelled) and the Ask control returns.
+        // the pass resolves (cancelled) and the Cancel control goes away.
         deferredResolve?.({ reportText: "cancelled" });
         await waitFor(() =>
-            expect(screen.getByTestId("ask-agent-submit")).not.toBeNull(),
+            expect(screen.queryByTestId("ask-agent-cancel")).toBeNull(),
         );
     });
 
@@ -164,7 +159,7 @@ describe("LeftPanel ask-agent input", () => {
         fireEvent.change(screen.getByTestId("ask-agent-input"), {
             target: { value: "improve delivery" },
         });
-        fireEvent.click(screen.getByTestId("ask-agent-submit"));
+        pressEnter();
         await waitFor(() => expect(calls).toHaveLength(1));
 
         deferredResolve?.({
@@ -184,7 +179,7 @@ describe("LeftPanel ask-agent input", () => {
         fireEvent.change(screen.getByTestId("ask-agent-input"), {
             target: { value: "improve delivery" },
         });
-        fireEvent.click(screen.getByTestId("ask-agent-submit"));
+        pressEnter();
         await waitFor(() => expect(calls).toHaveLength(1));
 
         // a blocked apply carries no editedSource (the previous policy keeps
@@ -206,7 +201,7 @@ describe("LeftPanel ask-agent input", () => {
             "ask-agent-input",
         ) as HTMLTextAreaElement;
         fireEvent.change(input, { target: { value: "improve delivery" } });
-        fireEvent.click(screen.getByTestId("ask-agent-submit"));
+        pressEnter();
 
         await waitFor(() => expect(input.disabled).toBe(true));
         deferredReject?.(new Error("harness exploded"));
@@ -229,7 +224,7 @@ describe("LeftPanel ask-agent input", () => {
         fireEvent.change(screen.getByTestId("ask-agent-input"), {
             target: { value: "improve delivery" },
         });
-        fireEvent.click(screen.getByTestId("ask-agent-submit"));
+        pressEnter();
 
         // in flight: the transient busy row appears.
         await waitFor(() =>
@@ -244,13 +239,29 @@ describe("LeftPanel ask-agent input", () => {
         );
     });
 
-    it("submits on Cmd/Ctrl+Enter", async () => {
+    it("submits on Enter", async () => {
         renderPanel();
         const input = screen.getByTestId("ask-agent-input");
         fireEvent.change(input, { target: { value: "improve delivery" } });
-        fireEvent.keyDown(input, { key: "Enter", metaKey: true });
+        fireEvent.keyDown(input, { key: "Enter" });
 
         await waitFor(() => expect(calls).toHaveLength(1));
         expect(calls[0]?.request).toBe("improve delivery");
+    });
+
+    it("does not submit on Shift+Enter (inserts a newline instead)", () => {
+        renderPanel();
+        const input = screen.getByTestId("ask-agent-input");
+        fireEvent.change(input, { target: { value: "improve delivery" } });
+        fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
+        expect(calls).toHaveLength(0);
+    });
+
+    it("does not submit while an IME composition is active", () => {
+        renderPanel();
+        const input = screen.getByTestId("ask-agent-input");
+        fireEvent.change(input, { target: { value: "improve delivery" } });
+        fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+        expect(calls).toHaveLength(0);
     });
 });

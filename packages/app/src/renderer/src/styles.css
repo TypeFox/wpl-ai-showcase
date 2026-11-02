@@ -422,7 +422,7 @@ body {
 }
 
 /* the "ask the agent" input in the left AI panel: a multi-line request box
-   plus submit that fires one scripted six-step pass (48a.4). */
+   where Enter fires one scripted six-step pass (48a.4). */
 .ask-agent {
     display: flex;
     flex-direction: column;
@@ -451,32 +451,40 @@ body {
     opacity: 0.5;
 }
 
-.ask-agent-submit {
-    align-self: flex-start;
-    padding: 6px 16px;
-    font-size: 13px;
+/* keyboard hint under the input, with Cancel alongside while a pass runs. */
+.ask-agent-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.ask-agent-hint {
+    font-size: 11px;
+    color: var(--muted);
+}
+
+.ask-agent-hint kbd {
+    padding: 0 4px;
+    font-family: inherit;
+    font-size: 10px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+}
+
+.ask-agent-cancel {
+    padding: 4px 12px;
+    font-size: 12px;
     font-weight: 600;
-    color: var(--text);
-    background: var(--accent);
-    border: 1px solid var(--accent);
+    color: #fff;
+    background: #b3401f;
+    border: 1px solid #b3401f;
     border-radius: 8px;
     cursor: pointer;
 }
 
-.ask-agent-submit:disabled {
-    opacity: 0.5;
-    cursor: default;
-}
-
-.ask-agent-submit:not(:disabled):hover {
+.ask-agent-cancel:hover {
     filter: brightness(1.1);
-}
-
-/* the same control turns into a Cancel while a pass is in flight (ADR-0025). */
-.ask-agent-cancel {
-    color: #fff;
-    background: #b3401f;
-    border-color: #b3401f;
 }
 
 .ask-agent-error {
