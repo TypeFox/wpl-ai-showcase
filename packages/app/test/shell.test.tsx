@@ -61,6 +61,17 @@ describe("two-pane application shell", () => {
         expect(screen.queryByTestId("editor-view")).toBeNull();
     });
 
+    test("the metrics overlay collapses to its header and expands again", () => {
+        render(<App />);
+        const toggle = screen.getByTestId("metrics-collapse-button");
+        expect(screen.getByText("Orders / service")).toBeTruthy();
+        fireEvent.click(toggle);
+        expect(toggle.getAttribute("aria-expanded")).toBe("false");
+        expect(screen.queryByText("Orders / service")).toBeNull();
+        fireEvent.click(toggle);
+        expect(screen.getByText("Orders / service")).toBeTruthy();
+    });
+
     test("switching to the editor tab shows the editor and hides the overlay", () => {
         render(<App />);
         fireEvent.click(screen.getByRole("tab", { name: "Policy Editor" }));

@@ -7,6 +7,7 @@ import {
     type RobotView,
 } from "../sim/simRender";
 import { WebGpuSimRenderer } from "../sim/webgpuRenderer";
+import { MetricsOverlay } from "./MetricsOverlay";
 import { PresenterControls } from "./PresenterControls";
 import type { GridDims, RobotState } from "wpl-harness-server/protocol";
 
@@ -210,88 +211,93 @@ export function SimView({ simRun }: { simRun: SimRun }): React.JSX.Element {
                 data-testid="sim-rule-labels"
                 aria-hidden="true"
             />
-            <div
-                className="sim-controls"
-                data-testid="sim-controls"
-                data-locked={busy ? "" : undefined}
-            >
-                <button
-                    type="button"
-                    className="sim-run-button"
-                    data-testid="sim-run-button"
-                    disabled={!interactive}
-                    onClick={running ? stop : start}
+            {/* top-left column: run controls, then any compile error, then the
+                metrics overlay, stacked so they never overlap. */}
+            <div className="sim-top-left">
+                <div
+                    className="sim-controls"
+                    data-testid="sim-controls"
+                    data-locked={busy ? "" : undefined}
                 >
-                    {running ? "Pause" : "Run"}
-                </button>
-                <button
-                    type="button"
-                    className="sim-run-button"
-                    data-testid="sim-restart-button"
-                    disabled={!interactive}
-                    onClick={restart}
-                >
-                    Restart
-                </button>
-                <button
-                    type="button"
-                    className="sim-run-button"
-                    data-testid="sim-reset-button"
-                    disabled={!interactive}
-                    onClick={reset}
-                >
-                    Reset
-                </button>
-                <label className="sim-speed" data-testid="sim-speed">
-                    <span className="sim-speed-label">Speed</span>
-                    <select
-                        className="sim-speed-select"
-                        data-testid="sim-speed-select"
+                    <button
+                        type="button"
+                        className="sim-run-button"
+                        data-testid="sim-run-button"
                         disabled={!interactive}
-                        value={selectedSpeedLabel(state?.tickIntervalMs)}
-                        onChange={(e) => {
-                            const preset = SPEED_PRESETS.find(
-                                (p) => p.label === e.target.value,
-                            );
-                            if (preset !== undefined) {
-                                setSpeed({
-                                    tickIntervalMs:
-                                        DEFAULT_TICK_DURATION_MS *
-                                        preset.factor,
-                                });
-                            }
-                        }}
+                        onClick={running ? stop : start}
                     >
-                        {SPEED_PRESETS.map((preset) => (
-                            <option key={preset.label} value={preset.label}>
-                                {preset.label}
-                            </option>
-                        ))}
-                    </select>
-                </label>
-                <label
-                    className="sim-debug-toggle"
-                    data-testid="sim-debug-toggle"
-                >
-                    <input
-                        type="checkbox"
-                        className="sim-debug-checkbox"
-                        data-testid="sim-debug-checkbox"
-                        checked={showRules}
-                        onChange={(e) => setShowRules(e.target.checked)}
-                    />
-                    <span className="sim-debug-label">Show rules</span>
-                </label>
+                        {running ? "Pause" : "Run"}
+                    </button>
+                    <button
+                        type="button"
+                        className="sim-run-button"
+                        data-testid="sim-restart-button"
+                        disabled={!interactive}
+                        onClick={restart}
+                    >
+                        Restart
+                    </button>
+                    <button
+                        type="button"
+                        className="sim-run-button"
+                        data-testid="sim-reset-button"
+                        disabled={!interactive}
+                        onClick={reset}
+                    >
+                        Reset
+                    </button>
+                    <label className="sim-speed" data-testid="sim-speed">
+                        <span className="sim-speed-label">Speed</span>
+                        <select
+                            className="sim-speed-select"
+                            data-testid="sim-speed-select"
+                            disabled={!interactive}
+                            value={selectedSpeedLabel(state?.tickIntervalMs)}
+                            onChange={(e) => {
+                                const preset = SPEED_PRESETS.find(
+                                    (p) => p.label === e.target.value,
+                                );
+                                if (preset !== undefined) {
+                                    setSpeed({
+                                        tickIntervalMs:
+                                            DEFAULT_TICK_DURATION_MS *
+                                            preset.factor,
+                                    });
+                                }
+                            }}
+                        >
+                            {SPEED_PRESETS.map((preset) => (
+                                <option key={preset.label} value={preset.label}>
+                                    {preset.label}
+                                </option>
+                            ))}
+                        </select>
+                    </label>
+                    <label
+                        className="sim-debug-toggle"
+                        data-testid="sim-debug-toggle"
+                    >
+                        <input
+                            type="checkbox"
+                            className="sim-debug-checkbox"
+                            data-testid="sim-debug-checkbox"
+                            checked={showRules}
+                            onChange={(e) => setShowRules(e.target.checked)}
+                        />
+                        <span className="sim-debug-label">Show rules</span>
+                    </label>
+                </div>
+                {applyError !== null && applyError.length > 0 ? (
+                    <p
+                        className="sim-apply-error"
+                        data-testid="sim-apply-error"
+                        role="alert"
+                    >
+                        {formatApplyError(applyError)}
+                    </p>
+                ) : null}
+                <MetricsOverlay state={tickWindow?.current} />
             </div>
-            {applyError !== null && applyError.length > 0 ? (
-                <p
-                    className="sim-apply-error"
-                    data-testid="sim-apply-error"
-                    role="alert"
-                >
-                    {formatApplyError(applyError)}
-                </p>
-            ) : null}
             {state !== undefined ? (
                 <PresenterControls
                     seed={state.seed}

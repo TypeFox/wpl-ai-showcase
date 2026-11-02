@@ -2,7 +2,6 @@ import { describe, test, expect } from "vitest";
 import {
     DEFAULT_TAB,
     RIGHT_TABS,
-    isOverlayVisible,
     tabForPhase,
     tabLabel,
     toggleTab,
@@ -32,11 +31,6 @@ describe("right-pane tab state", () => {
     test("tabLabel gives human-readable labels", () => {
         expect(tabLabel("sim")).toBe("Simulation");
         expect(tabLabel("editor")).toBe("Policy Editor");
-    });
-
-    test("the metrics overlay shows on the sim view only", () => {
-        expect(isOverlayVisible("sim")).toBe(true);
-        expect(isOverlayVisible("editor")).toBe(false);
     });
 });
 

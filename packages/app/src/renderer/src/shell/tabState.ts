@@ -61,14 +61,3 @@ export function tabForPhase(phase: WorkflowPhaseName): RightTab | null {
             return null;
     }
 }
-
-/**
- * Whether the metrics + diagnostics overlay should be visible for a given tab.
- * The overlay is tied to the 3D view only; the editor stays clean (ADR-0016).
- *
- * @param tab the active tab.
- * @returns true when the overlay should render.
- */
-export function isOverlayVisible(tab: RightTab): boolean {
-    return tab === "sim";
-}

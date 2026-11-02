@@ -83,7 +83,7 @@ body {
 }
 
 /* tabbed surface fills the right pane; content area is positioned so the
-   metrics overlay can pin to its top-right corner */
+   sim overlays can pin to its corners */
 .tabbed-surface {
     display: flex;
     flex-direction: column;
@@ -145,10 +145,7 @@ body {
 /* inline compile error when a restart's editor draft was rejected (last-good
    stays live, ADR-0015). Sits just under the top-left controls, over the sim. */
 .sim-apply-error {
-    position: absolute;
-    left: 12px;
-    top: 52px;
-    max-width: 60%;
+    max-width: 480px;
     margin: 0;
     padding: 6px 10px;
     font-size: 12px;
@@ -157,11 +154,22 @@ body {
     border-radius: 4px;
 }
 
-.sim-controls {
+/* top-left column over the sim: run controls, any compile error, then the
+   metrics overlay, stacked so none of them overlap. */
+.sim-top-left {
     position: absolute;
     left: 12px;
     top: 12px;
     display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    max-width: calc(100% - 24px);
+}
+
+.sim-controls {
+    display: flex;
+    flex-wrap: wrap;
     gap: 8px;
 }
 
@@ -372,9 +380,6 @@ body {
 }
 
 .metrics-overlay {
-    position: absolute;
-    top: 12px;
-    right: 12px;
     display: grid;
     gap: 6px;
     padding: 10px 12px;
@@ -382,6 +387,22 @@ body {
     border-radius: 8px;
     background: rgba(20, 22, 26, 0.85);
     backdrop-filter: blur(6px);
+}
+
+/* when collapsed the header row alone remains, so drop the grid gap. */
+.metrics-overlay[data-collapsed] {
+    gap: 0;
+}
+
+.metrics-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+}
+
+.metrics-header-label {
+    color: var(--muted);
 }
 
 .metric-group {
