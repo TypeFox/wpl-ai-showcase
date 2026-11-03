@@ -18,8 +18,8 @@ describe("simStatusLine", () => {
 
     it("distinguishes running from paused", () => {
         expect(
-            simStatusLine("ready", "connected", stateWith("running")).label,
-        ).toBe("Running");
+            simStatusLine("ready", "connected", stateWith("running")),
+        ).toEqual({ label: "Running", tone: "info", animated: true });
         expect(
             simStatusLine("ready", "connected", stateWith("stopped", 42)).label,
         ).toBe("Paused at tick 42");

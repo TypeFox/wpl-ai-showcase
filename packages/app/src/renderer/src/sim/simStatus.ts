@@ -8,6 +8,8 @@ export type GpuStatus = "initializing" | "ready" | "unavailable" | "error";
 export interface SimStatusLine {
     readonly label: string;
     readonly tone: "info" | "error";
+    /** when set, the label trails animated dots to signal ongoing activity. */
+    readonly animated?: boolean;
 }
 
 /**
@@ -50,7 +52,7 @@ export function simStatusLine(
         return { label: "Loading simulation…", tone: "info" };
     }
     if (state.status === "running") {
-        return { label: "Running", tone: "info" };
+        return { label: "Running", tone: "info", animated: true };
     }
     if (state.status === "stopped") {
         return { label: `Paused at tick ${state.tick}`, tone: "info" };

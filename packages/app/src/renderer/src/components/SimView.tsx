@@ -8,6 +8,7 @@ import {
 } from "../sim/simRender";
 import { type GpuStatus, simStatusLine } from "../sim/simStatus";
 import { WebGpuSimRenderer } from "../sim/webgpuRenderer";
+import { PauseIcon, PlayIcon, ResetIcon, RestartIcon } from "./icons";
 import { MetricsOverlay } from "./MetricsOverlay";
 import { PresenterControls } from "./PresenterControls";
 import type { GridDims, RobotState } from "wpl-harness-server/protocol";
@@ -219,6 +220,7 @@ export function SimView({ simRun }: { simRun: SimRun }): React.JSX.Element {
                         disabled={!interactive}
                         onClick={running ? stop : start}
                     >
+                        {running ? <PauseIcon /> : <PlayIcon />}
                         {running ? "Pause" : "Run"}
                     </button>
                     <button
@@ -228,6 +230,7 @@ export function SimView({ simRun }: { simRun: SimRun }): React.JSX.Element {
                         disabled={!interactive}
                         onClick={restart}
                     >
+                        <RestartIcon />
                         Restart
                     </button>
                     <button
@@ -237,6 +240,7 @@ export function SimView({ simRun }: { simRun: SimRun }): React.JSX.Element {
                         disabled={!interactive}
                         onClick={reset}
                     >
+                        <ResetIcon />
                         Reset
                     </button>
                     <label className="sim-speed" data-testid="sim-speed">
@@ -308,6 +312,13 @@ export function SimView({ simRun }: { simRun: SimRun }): React.JSX.Element {
                 role={statusLine.tone === "error" ? "alert" : "status"}
             >
                 {statusLine.label}
+                {statusLine.animated === true ? (
+                    <span className="sim-status-dots" aria-hidden="true">
+                        <span>.</span>
+                        <span>.</span>
+                        <span>.</span>
+                    </span>
+                ) : null}
             </div>
         </div>
     );

@@ -156,6 +156,39 @@ body {
     color: var(--muted);
 }
 
+/* trailing dots on an active status, each fading in turn to show activity. */
+.sim-status-dots > span {
+    animation: sim-status-dot 1.4s infinite;
+    opacity: 0.2;
+}
+
+.sim-status-dots > span:nth-child(2) {
+    animation-delay: 0.2s;
+}
+
+.sim-status-dots > span:nth-child(3) {
+    animation-delay: 0.4s;
+}
+
+@keyframes sim-status-dot {
+    0%,
+    80%,
+    100% {
+        opacity: 0.2;
+    }
+    40% {
+        opacity: 1;
+    }
+}
+
+/* respect reduced-motion: show the dots statically. */
+@media (prefers-reduced-motion: reduce) {
+    .sim-status-dots > span {
+        animation: none;
+        opacity: 1;
+    }
+}
+
 /* a blocking problem (no harness connection, no WebGPU) stands out from the
    faint run status, matching the inline compile error color. */
 .sim-status[data-tone="error"] {
@@ -197,6 +230,9 @@ body {
 }
 
 .sim-run-button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     padding: 6px 16px;
     font-size: 13px;
     font-weight: 600;
@@ -206,6 +242,12 @@ body {
     border-radius: 8px;
     cursor: pointer;
     backdrop-filter: blur(6px);
+}
+
+.sim-button-icon {
+    width: 14px;
+    height: 14px;
+    flex: 0 0 auto;
 }
 
 .sim-run-button:disabled {
