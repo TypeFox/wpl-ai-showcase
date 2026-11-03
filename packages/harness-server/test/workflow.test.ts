@@ -124,7 +124,7 @@ describe("six-step workflow (the demo control structure)", () => {
         expect(result.reportText).toMatch(/Before\/after/);
     });
 
-    it("step 3 offers only the edit/diagnose/pull tools, with pushed syntax", async () => {
+    it("step 3 offers the edit/diagnose/pull/apply tools, with pushed syntax", async () => {
         const session = await runningSession();
         const ctx = createAgentContext(session, DEFAULT_POLICY_WPL);
         const client = new ScriptedClient([
@@ -137,15 +137,117 @@ describe("six-step workflow (the demo control structure)", () => {
         const planCall = client.calls[0];
         const toolNames = (planCall?.tools ?? []).map((t) => t.name).sort();
         expect(toolNames).toEqual([
+            "applyAndRestart",
             "getDiagnostics",
             "getDocumentation",
             "writePolicy",
         ]);
-        // observe/apply/restart are NOT tools in step 3 — the app owns them.
+        // observe stays with the app (ADR-0013).
         expect(toolNames).not.toContain("getTelemetrySummary");
-        expect(toolNames).not.toContain("applyAndRestart");
         // PLAN_STEP_SYNTAX is injected into the plan-step system prompt.
         expect(planCall?.system).toContain(PLAN_STEP_SYNTAX);
+    });
+
+    it("restarts the live sim at tick 0 and observes the horizon headlessly", async () => {
+        const session = await runningSession();
+        const ctx = createAgentContext(session, DEFAULT_POLICY_WPL);
+        const client = new ScriptedClient([
+            toolUseMessage("1", "writePolicy", { source: CLEAN_POLICY }),
+            textMessage("2", "done."),
+        ]);
+
+        const result = await runWorkflow(client, ctx, "improve", {
+            model: "test-model",
+            horizonTicks: 30,
+        });
+
+        // the visible run was not fast-forwarded through the horizon.
+        expect(session.getState().runId).toBe("run-2");
+        expect(session.getState().tick).toBe(0);
+        // the headless "after" matches the live run once it reaches the horizon.
+        for (let t = 0; t < 30; t += 1) {
+            session.tickOnce();
+        }
+        expect(result.after).toEqual(session.getTelemetry().summary());
+    });
+
+    it("skips the app apply when the model applied the final draft itself", async () => {
+        const session = await runningSession();
+        const ctx = createAgentContext(session, DEFAULT_POLICY_WPL);
+        const phases: WorkflowPhase[] = [];
+        const client = new ScriptedClient([
+            toolUseMessage("1", "writePolicy", { source: CLEAN_POLICY }),
+            toolUseMessage("2", "applyAndRestart", {}),
+            textMessage("3", "Applied the hold rule."),
+        ]);
+
+        const result = await runWorkflow(client, ctx, "improve", {
+            model: "test-model",
+            horizonTicks: 10,
+            onPhase: (phase) => phases.push(phase),
+        });
+
+        expect(result.plan.toolCalls).toEqual([
+            "writePolicy",
+            "applyAndRestart",
+        ]);
+        expect(result.applied).toBe(true);
+        expect(result.editedSource).toBe(CLEAN_POLICY);
+        expect(result.after).not.toBeNull();
+        // exactly one restart: the model's. The app did not restart again.
+        expect(session.getState().runId).toBe("run-2");
+        expect(phases).toEqual([
+            "observing",
+            "planning",
+            "editing",
+            "applying",
+            "running",
+            "reported",
+        ]);
+    });
+
+    it("applies again when the model edits the draft after applying", async () => {
+        const session = await runningSession();
+        const ctx = createAgentContext(session, DEFAULT_POLICY_WPL);
+        const revised = `${CLEAN_POLICY}\n`;
+        const client = new ScriptedClient([
+            toolUseMessage("1", "writePolicy", { source: CLEAN_POLICY }),
+            toolUseMessage("2", "applyAndRestart", {}),
+            toolUseMessage("3", "writePolicy", { source: revised }),
+            textMessage("4", "Tweaked it."),
+        ]);
+
+        const result = await runWorkflow(client, ctx, "improve", {
+            model: "test-model",
+            horizonTicks: 10,
+        });
+
+        // the final draft differs from what the model applied, so the app applies it.
+        expect(result.applied).toBe(true);
+        expect(result.editedSource).toBe(revised);
+        expect(session.getState().runId).toBe("run-3");
+    });
+
+    it("reports the model-applied policy when a later draft is blocked", async () => {
+        const session = await runningSession();
+        const ctx = createAgentContext(session, DEFAULT_POLICY_WPL);
+        const client = new ScriptedClient([
+            toolUseMessage("1", "writePolicy", { source: CLEAN_POLICY }),
+            toolUseMessage("2", "applyAndRestart", {}),
+            toolUseMessage("3", "writePolicy", { source: BROKEN_POLICY }),
+            textMessage("4", "Oops."),
+        ]);
+
+        const result = await runWorkflow(client, ctx, "improve", {
+            model: "test-model",
+        });
+
+        // the broken draft was blocked, but the model's earlier apply is running.
+        expect(result.applyDiagnostics?.length).toBeGreaterThan(0);
+        expect(result.applied).toBe(true);
+        expect(result.editedSource).toBe(CLEAN_POLICY);
+        expect(session.getState().runId).toBe("run-2");
+        expect(result.reportText).toMatch(/applied earlier in this pass/);
     });
 
     it("self-corrects: broken write -> real diagnostics -> clean write (D)", async () => {

@@ -20,7 +20,7 @@ import {
     type SpeedConfig,
 } from "./protocol.js";
 import { GridSim } from "./sim.js";
-import { TelemetryStore } from "./telemetry.js";
+import { TelemetryStore, type TelemetrySummary } from "./telemetry.js";
 import type { WorkflowLog } from "./agent/workflow.js";
 
 /** Default wall-clock tick interval (ms); the 1x speed. */
@@ -64,6 +64,13 @@ export interface HarnessSessionOptions {
 
 /** A listener invoked when the session emits an event on the subscribe stream. */
 export type EventListener = (event: HarnessEvent) => void;
+
+/**
+ * A listener invoked whenever {@link HarnessSession.restartRun} mints a fresh
+ * running sim. The server uses it to (re)arm its tick loop, so a restart from
+ * any caller (the `restartRun` verb, `resetRun`, or the AI workflow) visibly runs.
+ */
+export type RestartListener = () => void;
 
 /**
  * The production {@link MessagesClientFactory}: a real `@anthropic-ai/sdk`
@@ -124,6 +131,7 @@ export class HarnessSession {
     private readonly telemetry = new TelemetryStore();
     private sim = this.buildSim();
     private readonly listeners = new Set<EventListener>();
+    private readonly restartListeners = new Set<RestartListener>();
     /**
      * Factory for the workflow's Messages client (ADR-0012). Injected so tests
      * pass a scripted double; the default builds a real Anthropic client on first
@@ -167,12 +175,38 @@ export class HarnessSession {
      * @returns the newly built sim with the current strategy installed
      */
     private buildSim(): GridSim {
-        const sim = new GridSim({ seed: this.seed, ...this.scenario });
-        sim.setStrategy(this.strategy);
+        const sim = this.createSim();
         // clear telemetry so each freshly built sim's history is scoped to it —
         // covers start-from-idle, restart, reset, and idle scenario/reseed edits.
         this.telemetry.reset();
         return sim;
+    }
+
+    /** @returns a fresh sim on the pinned seed and scenario, running the current strategy. */
+    private createSim(): GridSim {
+        const sim = new GridSim({ seed: this.seed, ...this.scenario });
+        sim.setStrategy(this.strategy);
+        return sim;
+    }
+
+    /**
+     * Run a headless shadow sim on the pinned seed, scenario, and current
+     * strategy for a fixed horizon and summarize its telemetry. The live sim is
+     * untouched, so the workflow can report an "after" observation without
+     * fast-forwarding the visible run. Deterministic (ADR-0011): the live run
+     * reaches the same state at the same tick.
+     *
+     * @param horizonTicks how many ticks to advance the shadow sim
+     * @returns the telemetry summary over the shadow run
+     */
+    previewRun(horizonTicks: number): TelemetrySummary {
+        const sim = this.createSim();
+        const telemetry = new TelemetryStore();
+        for (let t = 0; t < horizonTicks; t += 1) {
+            sim.step();
+            telemetry.record(sim.snapshot());
+        }
+        return telemetry.summary();
     }
 
     /**
@@ -212,7 +246,7 @@ export class HarnessSession {
      * Run one fixed six-step improvement pass (ADR-0013, ADR-0025) for a
      * conversational request. Builds an agent context around this session and the
      * client-supplied working draft, runs {@link runWorkflow} with the plan step
-     * pinned to {@link PLAN_MODEL} (Opus-tier), and forwards each workflow phase
+     * pinned to {@link PLAN_MODEL}, and forwards each workflow phase
      * onto the subscribe stream as a `workflow` event so the UI can auto-switch
      * panes (ADR-0016). The before/after {@link WorkflowResult} is returned to the
      * caller as the RPC result. One pass per request, no auto-retry (ADR-0013).
@@ -397,7 +431,24 @@ export class HarnessSession {
         this.runId = `run-${this.runCounter}`;
         this.sim = this.buildSim();
         this.status = "running";
-        return this.getState();
+        const state = this.getState();
+        for (const listener of this.restartListeners) {
+            listener();
+        }
+        return state;
+    }
+
+    /**
+     * Register a listener fired after every {@link restartRun}.
+     *
+     * @param listener the callback to invoke on each restart
+     * @returns an unsubscribe function
+     */
+    onRunRestarted(listener: RestartListener): () => void {
+        this.restartListeners.add(listener);
+        return () => {
+            this.restartListeners.delete(listener);
+        };
     }
 
     /**

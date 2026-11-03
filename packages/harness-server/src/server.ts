@@ -129,6 +129,13 @@ export function startHarnessServer(
                 }, intervalMs);
             };
 
+            // any restart (the verb, resetRun, or the AI workflow mid-pass)
+            // mints a fresh running sim; re-arm the loop so it visibly runs from
+            // tick 0 even if the previous run was paused or idle.
+            const offRestart = session.onRunRestarted(() => {
+                startTicking(true);
+            });
+
             socket.on("message", (data) => {
                 const decoded = decode(data.toString());
                 if (!decoded.ok) {
@@ -182,15 +189,11 @@ export function startHarnessServer(
                     .then((response) => {
                         socket.send(encode(response));
 
-                        // startRun begins/resumes a run and restartRun tears down
-                        // the current sim to start a fresh one; both (re)arm the
-                        // tick loop, reading the session's current cadence. An
-                        // immediate tick in startTicking proves the event path
-                        // end-to-end without waiting a full interval.
-                        if (
-                            message.method === "startRun" ||
-                            message.method === "restartRun"
-                        ) {
+                        // startRun begins/resumes a run and (re)arms the tick loop
+                        // at the session's current cadence; restarts re-arm via
+                        // onRunRestarted above. An immediate tick in startTicking
+                        // proves the event path end-to-end without waiting.
+                        if (message.method === "startRun") {
                             startTicking(true);
                         }
 
@@ -214,6 +217,7 @@ export function startHarnessServer(
             });
 
             socket.on("close", () => {
+                offRestart();
                 stopTicking();
                 if (unsubscribe !== undefined) {
                     unsubscribe();

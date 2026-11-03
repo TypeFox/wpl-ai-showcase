@@ -9,7 +9,7 @@
  * working draft supplied by the client at setup and held here until a new one
  * arrives (see {@link AgentContext}). applyAndRestart compiles + installs that
  * draft and restarts the sim on the SAME pinned seed (ADR-0011) — the AI never
- * touches the seed.
+ * touches the seed. The plan step offers it from the first turn (ADR-0013).
  */
 
 import type { Tool } from "@anthropic-ai/sdk/resources/messages";
@@ -27,6 +27,12 @@ import type { MetricGroupKey } from "../telemetry.js";
 export interface PolicyDraft {
     /** The current WPL policy source the AI is reading and editing. */
     source: string;
+    /**
+     * The source most recently installed by applyAndRestart, or undefined if the
+     * AI has not applied anything. The workflow compares it to {@link source} to
+     * skip its own apply/restart when the AI already applied the final draft.
+     */
+    appliedSource?: string;
 }
 
 /**
@@ -113,7 +119,7 @@ export const AGENT_TOOLS: readonly Tool[] = [
     {
         name: "applyAndRestart",
         description:
-            "Compile and apply the current working-draft policy, then restart the simulation on the same fixed seed so the before/after comparison is controlled. If the policy fails to compile the apply is rejected (the previous policy keeps running) and the diagnostics are returned. Call this only once the draft compiles cleanly.",
+            "Compile and apply the current working-draft policy, then restart the simulation from tick 0 on the same fixed seed so the before/after comparison is controlled. If the policy fails to compile the apply is rejected (the previous policy keeps running) and the diagnostics are returned. Call this once the draft compiles cleanly and you are satisfied with it; the app then observes the restarted run and reports the before/after results.",
         input_schema: { type: "object", properties: {}, required: [] },
     },
     {
@@ -206,6 +212,7 @@ export async function executeTool(
                     data: { applied: false, diagnostics: result.diagnostics },
                 };
             }
+            ctx.draft.appliedSource = ctx.draft.source;
             const state = ctx.session.restartRun();
             return {
                 ok: true,

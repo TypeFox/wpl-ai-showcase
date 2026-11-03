@@ -14,7 +14,8 @@ import {
     type RpcResponse,
 } from "../src/protocol.js";
 import type { MessagesClient } from "../src/agent/index.js";
-import { hangUntilAbort } from "./scripted-stream.js";
+import type { Message } from "@anthropic-ai/sdk/resources/messages";
+import { hangUntilAbort, scriptedStream } from "./scripted-stream.js";
 
 let server: RunningHarnessServer | undefined;
 
@@ -197,6 +198,83 @@ describe("harness server integration", () => {
             });
             expect(tickAfter.status).toBe("running");
             expect(tickAfter.tickIntervalMs).toBe(100);
+        } finally {
+            socket.close();
+        }
+    });
+
+    it("an improvement pass restarts a paused sim and keeps it ticking", async () => {
+        const policy =
+            'rule "hold" when true { yield }\ndefault { pickupIncomingDelivery() }';
+        const toolUse = {
+            id: "msg_1",
+            type: "message",
+            role: "assistant",
+            model: "test-model",
+            stop_reason: "tool_use",
+            stop_sequence: null,
+            usage: {},
+            content: [
+                {
+                    type: "tool_use",
+                    id: "toolu_1",
+                    name: "writePolicy",
+                    input: { source: policy },
+                },
+            ],
+        } as unknown as Message;
+        const text = {
+            ...toolUse,
+            id: "msg_2",
+            stop_reason: "end_turn",
+            content: [{ type: "text", text: "done", citations: null }],
+        } as unknown as Message;
+        const clientFactory = (): MessagesClient => {
+            const queue = [toolUse, text];
+            return {
+                messages: {
+                    create: () => {
+                        throw new Error("unused");
+                    },
+                    stream: () => scriptedStream(queue.shift() as Message),
+                },
+            };
+        };
+        server = await startHarnessServer({
+            port: 0,
+            tickIntervalMs: 20,
+            clientFactory,
+        });
+        const socket = await connect(server.port);
+
+        try {
+            await request(socket, { id: "1", method: "startRun" });
+            await request(socket, { id: "2", method: "stopRun" });
+            await request(socket, {
+                id: "3",
+                method: "requestImprovement",
+                params: { request: "improve", policySource: policy },
+            });
+
+            // the restarted run begins near tick 0 (not fast-forwarded) ...
+            const first = await request(socket, {
+                id: "4",
+                method: "getState",
+            });
+            const firstState = first.result as HarnessState;
+            expect(firstState.status).toBe("running");
+            expect(firstState.runId).toBe("run-2");
+            expect(firstState.tick).toBeLessThan(5);
+
+            // ... and the tick loop was re-armed, so it keeps advancing.
+            await new Promise((resolve) => setTimeout(resolve, 150));
+            const later = await request(socket, {
+                id: "5",
+                method: "getState",
+            });
+            expect((later.result as HarnessState).tick).toBeGreaterThan(
+                firstState.tick,
+            );
         } finally {
             socket.close();
         }

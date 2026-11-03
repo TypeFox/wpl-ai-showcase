@@ -1,17 +1,21 @@
 /**
  * The fixed six-step workflow (ADR-0012, 8b) — the control inversion that makes
  * the demo reliability model-INDEPENDENT. The APP owns the procedure; the model
- * owns only the reasoning in step 3.
+ * owns the reasoning in step 3 and may apply its own result (ADR-0013).
  *
  *   1. observe  — read the running sim's telemetry (skipped if not running)
  *   2. read     — read the current working-draft policy
  *   3. plan     — THE model call: a bounded self-correction sub-loop that
  *                 proposes a policy, checks it against real language-service
- *                 diagnostics, and fixes it (up to a few tries) — see
- *                 {@link runPlanStep}. This is the only free/reasoning step.
- *   4. apply    — compile + install the draft, gated by the compiler
+ *                 diagnostics, fixes it (up to a few tries), and may call
+ *                 applyAndRestart once satisfied — see {@link runPlanStep}.
+ *                 This is the only free/reasoning step.
+ *   4. apply    — compile + install the draft, gated by the compiler; skipped
+ *                 when the model already applied the final draft
  *   5. wait     — await the apply (steps 4 and 5 are one awaited call here)
- *   6. restart  — restart on the SAME seed, advance a fixed horizon, observe
+ *   6. restart  — restart the live sim at tick 0 on the SAME seed (unless the
+ *                 model already did), and observe a fixed horizon on a headless
+ *                 shadow run so the visible sim is never fast-forwarded
  *
  * The pass runs ONCE per request and terminates with a before/after findings
  * report. There is NO auto-retry on the metric outcome — the human closes the
@@ -170,7 +174,8 @@ export interface WorkflowResult {
     /** The before/after findings narrative (strictly factual — ADR-0014). */
     readonly reportText: string;
     /**
-     * The AI's final edited policy source, present only when `applied` is true.
+     * The policy source this pass left running, present only when `applied` is
+     * true (a model-applied draft counts even if a later step was blocked).
      * The client adopts it into the editor so the visible draft matches what is
      * now running server-side (blocked applies leave the editor untouched —
      * ADR-0015).
@@ -255,7 +260,14 @@ export async function runWorkflow(
         // stand, apply nothing, restart nothing, and leave the draft as-is. The
         // session surfaces the cancellation confirmation on the event stream.
         if (cause instanceof CancelledError) {
-            log("warn", "pass cancelled — no policy applied");
+            // a policy the model applied before the cancel is still running.
+            const appliedSource = ctx.draft.appliedSource;
+            log(
+                "warn",
+                appliedSource === undefined
+                    ? "pass cancelled — no policy applied"
+                    : "pass cancelled — the model's applied policy stays running",
+            );
             emit("reported");
             return {
                 request,
@@ -264,7 +276,7 @@ export async function runWorkflow(
                 after: null,
                 horizonTicks,
                 plan: cancelledPlanResult(),
-                applied: false,
+                ...appliedOutcome(appliedSource),
                 reportText: "The improvement pass was cancelled.",
             };
         }
@@ -275,7 +287,13 @@ export async function runWorkflow(
         `plan done: ${plan.toolCalls.length} tool call(s), ${plan.tries} fix attempt(s), diagnostics ${plan.diagnosticsCleared ? "clear" : "NOT clear"}`,
     );
 
-    // step 4 + 5 — apply (compiler-gated) and wait for it to land.
+    // step 4 + 5 — apply (compiler-gated) and wait for it to land. Skipped when
+    // the model already applied and restarted on exactly the final draft.
+    const modelApplied = ctx.draft.appliedSource === ctx.draft.source;
+    if (modelApplied) {
+        log("info", "model applied the final draft — skipping app apply");
+        return finishPass(ctx, request, before, horizonTicks, plan, log, emit);
+    }
     emit("applying");
     const apply = await ctx.session.applyPolicy({ dsl: ctx.draft.source });
     if (!apply.ok) {
@@ -294,23 +312,43 @@ export async function runWorkflow(
             after: null,
             horizonTicks,
             plan,
-            applied: false,
+            ...appliedOutcome(ctx.draft.appliedSource),
             applyDiagnostics: apply.diagnostics,
-            reportText: buildBlockedReport(plan, apply.diagnostics),
+            reportText: buildBlockedReport(
+                plan,
+                apply.diagnostics,
+                ctx.draft.appliedSource !== undefined,
+            ),
         };
     }
 
     log("info", "apply ok — policy installed");
 
-    // step 6 — restart on the same seed, advance the horizon, observe the after.
+    // step 6 — restart the live sim at tick 0 on the same seed.
     emit("running");
     ctx.session.restartRun();
-    for (let t = 0; t < horizonTicks; t += 1) {
-        ctx.session.tickOnce();
-    }
-    const after = ctx.session.getTelemetry().summary();
-    log("info", `advanced ${horizonTicks} ticks; observed 'after' telemetry`);
+    return finishPass(ctx, request, before, horizonTicks, plan, log, emit);
+}
 
+/**
+ * Observe the "after" for an applied pass and build its report. The live sim
+ * has already restarted at tick 0; the horizon is observed on a headless shadow
+ * run of the same seed and strategy, so the visible run is never fast-forwarded.
+ */
+function finishPass(
+    ctx: AgentContext,
+    request: string,
+    before: TelemetrySummary | null,
+    horizonTicks: number,
+    plan: PlanStepResult,
+    log: (level: WorkflowLogLevel, message: string, detail?: string) => void,
+    emit: (phase: WorkflowPhase) => void,
+): WorkflowResult {
+    const after = ctx.session.previewRun(horizonTicks);
+    log(
+        "info",
+        `observed 'after' telemetry over ${horizonTicks} ticks (headless run, same seed)`,
+    );
     emit("reported");
     return {
         request,
@@ -322,6 +360,19 @@ export async function runWorkflow(
         reportText: buildReport(before, after, horizonTicks, plan),
         editedSource: ctx.draft.source,
     };
+}
+
+/**
+ * The applied/editedSource fields for a pass that ended without a clean app
+ * apply: if the model applied a policy earlier in the pass, that policy is what
+ * is running, so the client must adopt it.
+ */
+function appliedOutcome(
+    appliedSource: string | undefined,
+): Pick<WorkflowResult, "applied" | "editedSource"> {
+    return appliedSource === undefined
+        ? { applied: false }
+        : { applied: true, editedSource: appliedSource };
 }
 
 /** Bounds for the step-3 sub-loop, resolved from {@link WorkflowConfig}. */
@@ -352,8 +403,9 @@ function cancelledPlanResult(): PlanStepResult {
 
 /**
  * Step 3 — the plan / self-correction sub-loop (deliverable D, the "AI grapples
- * with the language" beat). Offers ONLY writePolicy / getDiagnostics /
- * getDocumentation; the app owns observe/read/apply/restart. After every
+ * with the language" beat). Offers writePolicy / getDiagnostics /
+ * getDocumentation / applyAndRestart; the app owns observe/read and the report,
+ * and applies the draft itself if the model did not (ADR-0013). After every
  * writePolicy the app AUTO-RUNS getDiagnostics and folds the result into the
  * tool_result, so the model always sees real language-service diagnostics
  * without having to ask. An erroring write consumes one try; the loop ends when
@@ -371,7 +423,7 @@ async function runPlanStep(
     policyBefore: string,
     bounds: PlanStepBounds,
 ): Promise<PlanStepResult> {
-    // step 3 offers only the edit/diagnose/pull tools — not observe/apply/restart.
+    // step 3 offers the edit/diagnose/pull/apply tools — not observe.
     const planTools = AGENT_TOOLS.filter((tool) =>
         PLAN_STEP_TOOL_NAMES.has(tool.name),
     ) as Tool[];
@@ -401,7 +453,7 @@ ${policyBefore}
 If the user requests a change, reason about it, then call \`writePolicy\` with the full revised policy.
 After each \`writePolicy\` you will receive real diagnostics.
 If there are errors, fix them and write again.
-When the policy is clean and you are satisfied, stop and briefly explain your change.
+When the policy is clean and you are satisfied, call \`applyAndRestart\` to run it, then stop and briefly explain your change.
     `;
     const task = `### User Request\n\n${request}`;
 
@@ -505,7 +557,19 @@ When the policy is clean and you are satisfied, stop and briefly explain your ch
         for (const toolUse of toolUses) {
             toolCalls.push(toolUse.name);
             const input = (toolUse.input as Record<string, unknown>) ?? {};
+            if (toolUse.name === "applyAndRestart") {
+                bounds.onPhase?.("applying");
+                log("phase", "applying");
+            }
             const result = await executeTool(ctx, toolUse.name, input);
+            if (
+                toolUse.name === "applyAndRestart" &&
+                result.ok &&
+                isApplied(result.data)
+            ) {
+                bounds.onPhase?.("running");
+                log("phase", "running");
+            }
 
             if (toolUse.name === "writePolicy") {
                 // first write → the AI is editing: flip the UI to the editor.
@@ -587,11 +651,12 @@ When the policy is clean and you are satisfied, stop and briefly explain your ch
     };
 }
 
-/** The tools offered in step 3 — edit, diagnose, and pull docs only. */
+/** The tools offered in step 3 — edit, diagnose, pull docs, and apply. */
 const PLAN_STEP_TOOL_NAMES: ReadonlySet<string> = new Set([
     "writePolicy",
     "getDiagnostics",
     "getDocumentation",
+    "applyAndRestart",
 ]);
 
 /** Run the real language-service diagnostics for the current draft. */
@@ -628,6 +693,15 @@ function isAbortError(cause: unknown): boolean {
         );
     }
     return false;
+}
+
+/** True when an applyAndRestart payload reports a successful apply. */
+function isApplied(data: unknown): boolean {
+    return (
+        typeof data === "object" &&
+        data !== null &&
+        (data as { applied?: unknown }).applied === true
+    );
 }
 
 /** Narrow a tool-result payload to the readPolicy shape. */
@@ -715,6 +789,7 @@ function buildReport(
 function buildBlockedReport(
     plan: PlanStepResult,
     diagnostics: readonly PolicyDiagnostic[],
+    modelApplied: boolean,
 ): string {
     const lines: string[] = [];
     lines.push("");
@@ -724,7 +799,7 @@ function buildBlockedReport(
     }
     lines.push(
         sys(
-            `The revised policy did not compile, so it was not applied and the previous policy is still running. ${diagnostics.length} diagnostic(s):`,
+            `The revised policy did not compile, so it was not applied and ${modelApplied ? "the policy the AI applied earlier in this pass" : "the previous policy"} is still running. ${diagnostics.length} diagnostic(s):`,
         ),
     );
     for (const diag of diagnostics) {
