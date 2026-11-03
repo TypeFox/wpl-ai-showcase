@@ -1,6 +1,12 @@
 import { WebSocketServer, type WebSocket } from "ws";
 import { HarnessSession, type MessagesClientFactory } from "./session.js";
-import { decode, encode, type RpcNotification } from "./protocol.js";
+import {
+    decode,
+    encode,
+    type RpcNotification,
+    type RpcRequest,
+    type RpcResponse,
+} from "./protocol.js";
 
 /** Options for {@link startHarnessServer}. */
 export interface HarnessServerOptions {
@@ -81,6 +87,23 @@ export function startHarnessServer(
                 socket.terminate();
             });
 
+            // dispatch a request, turning a thrown handler error (e.g. a failed
+            // model call) into an RPC error response. A rejection must never
+            // escape: it would break the ready-chain and crash the process.
+            const dispatch = (message: RpcRequest): Promise<RpcResponse> =>
+                session.dispatch(message).catch(
+                    (err: unknown): RpcResponse => ({
+                        id: message.id,
+                        error: {
+                            code: -32000,
+                            message:
+                                err instanceof Error
+                                    ? err.message
+                                    : String(err),
+                        },
+                    }),
+                );
+
             // stop the per-connection tick loop if it is running.
             const stopTicking = (): void => {
                 if (tickTimer !== undefined) {
@@ -130,7 +153,7 @@ export function startHarnessServer(
                 // the cancel *confirmation* still arrives as an `agentCancelled`
                 // event once the aborted pass unwinds on the ready-chain.
                 if (message.method === "cancelImprovement") {
-                    void session.dispatch(message).then((response) => {
+                    void dispatch(message).then((response) => {
                         socket.send(encode(response));
                     });
                     return;
@@ -155,7 +178,7 @@ export function startHarnessServer(
                 // default policy is installed. dispatch is async (applyPolicy runs
                 // the compile pipeline); the sync verbs resolve immediately.
                 ready = ready
-                    .then(() => session.dispatch(message))
+                    .then(() => dispatch(message))
                     .then((response) => {
                         socket.send(encode(response));
 

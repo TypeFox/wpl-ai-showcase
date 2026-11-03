@@ -1,3 +1,4 @@
+import { AuthenticationError } from "@anthropic-ai/sdk";
 import { afterEach, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
 import {
@@ -274,6 +275,80 @@ describe("harness server integration", () => {
             };
             expect(result.cancelled).toBe(true);
             expect(result.applied).toBe(false);
+        } finally {
+            socket.close();
+        }
+    });
+
+    it("answers a failed model call with an RPC error and ends the pass", async () => {
+        // a plan-step client whose stream rejects like the SDK does on a bad key.
+        // the server must reply with a readable error, emit the terminal
+        // `reported` phase, and keep serving the connection (no crash).
+        const authError = new AuthenticationError(
+            401,
+            {
+                type: "error",
+                error: {
+                    type: "authentication_error",
+                    message: "invalid x-api-key",
+                },
+            },
+            undefined,
+            new Headers(),
+        );
+        const client: MessagesClient = {
+            messages: {
+                create: () => {
+                    throw new Error("unused");
+                },
+                stream: () => ({
+                    on() {
+                        return this;
+                    },
+                    finalMessage: () => Promise.reject(authError),
+                }),
+            },
+        };
+        server = await startHarnessServer({
+            port: 0,
+            clientFactory: () => client,
+        });
+        const socket = await connect(server.port);
+
+        try {
+            // collect the terminal phase off the event stream.
+            const reported = new Promise<void>((resolve) => {
+                socket.on("message", (data: Buffer) => {
+                    const decoded = decode(data.toString());
+                    if (
+                        decoded.ok &&
+                        "method" in decoded.message &&
+                        decoded.message.method === "event" &&
+                        decoded.message.params.kind === "workflow" &&
+                        decoded.message.params.phase === "reported"
+                    ) {
+                        resolve();
+                    }
+                });
+            });
+
+            await request(socket, { id: "1", method: "subscribe" });
+            const response = await request(socket, {
+                id: "2",
+                method: "requestImprovement",
+                params: { request: "improve", policySource: "" },
+            });
+            expect(response.error?.message).toBe(
+                "model request failed (401): invalid x-api-key",
+            );
+            await reported;
+
+            // the ready-chain survived: later requests are still answered.
+            const state = await request(socket, {
+                id: "3",
+                method: "getState",
+            });
+            expect(state.error).toBeUndefined();
         } finally {
             socket.close();
         }

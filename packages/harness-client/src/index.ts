@@ -162,13 +162,26 @@ export function createHarnessClient(
         }
         outbox.length = 0;
     });
+    // settle every in-flight call with an error so a dropped connection never
+    // leaves a caller (e.g. a running improvement pass) waiting forever.
+    const failPending = (): void => {
+        for (const [id, resolve] of pending) {
+            resolve({
+                id,
+                error: { code: -32000, message: "harness connection lost" },
+            });
+        }
+        pending.clear();
+    };
     socket.addEventListener("close", () => {
         open = false;
         setStatus("disconnected");
+        failPending();
     });
     socket.addEventListener("error", () => {
         open = false;
         setStatus("disconnected");
+        failPending();
     });
     socket.addEventListener("message", (event) => {
         if (typeof event.data !== "string") {

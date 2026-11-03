@@ -1,7 +1,7 @@
 // the left pane: the AI workflow + control surface. This is where the user
 // asks the agent for changes and watches the scripted workflow run. It shows
-// the live connection, the current workflow phase, and the before/after
-// findings report from the most recent improvement pass (ADR-0025).
+// the live connection and the activity feed from the most recent improvement
+// pass (ADR-0025).
 import { useState } from "react";
 import { useHarness } from "../harness/HarnessProvider";
 import { usePolicySource } from "../shell/policySource";
@@ -19,8 +19,8 @@ const PHASE_LABEL: Record<string, string> = {
 };
 
 /**
- * The left AI workflow + control panel: the live harness connection status, the
- * current workflow phase, and the before/after findings report (ADR-0025).
+ * The left AI workflow + control panel: the live harness connection status and
+ * the activity feed for the current pass (ADR-0025).
  */
 export function LeftPanel({
     style,
@@ -100,24 +100,12 @@ export function LeftPanel({
                 <h2>Harness</h2> <ConnectionStatus />
             </section>
             <section className="left-panel-section">
-                <h2>AI Workflow</h2>
                 {phase === null ? (
                     <p className="placeholder">
                         Ask the agent to improve the policy — the scripted
                         six-step workflow runs one pass and reports back.
                     </p>
-                ) : (
-                    <p
-                        className="workflow-phase"
-                        data-testid="workflow-phase"
-                        data-phase={phase}
-                    >
-                        {busy ? (
-                            <span className="spinner" aria-hidden="true" />
-                        ) : null}
-                        {PHASE_LABEL[phase] ?? phase}
-                    </p>
-                )}
+                ) : null}
                 <ChatHistory
                     entries={logs}
                     busy={busy}

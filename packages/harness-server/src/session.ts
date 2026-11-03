@@ -249,6 +249,17 @@ export class HarnessSession {
                 this.emit({ kind: "agentCancelled" });
             }
             return result;
+        } catch (cause) {
+            // a failed pass (e.g. a rejected API key) is still terminal: log it,
+            // emit `reported` so the UI clears its busy state, and rethrow a
+            // readable message that the transport returns as the RPC error.
+            const message = describeFailure(cause);
+            this.logWorkflow({
+                level: "error",
+                message: `pass failed: ${message}`,
+            });
+            this.emit({ kind: "workflow", phase: "reported" });
+            throw new Error(message, { cause });
         } finally {
             // clear only if still ours — a later pass never adopts our controller.
             if (this.improvementAbort === abort) {
@@ -618,6 +629,28 @@ export class HarnessSession {
                 };
         }
     }
+}
+
+/**
+ * Turn a failed pass's error into a short user-facing message. SDK API errors
+ * carry a raw JSON body in `message`; prefer the nested human-readable message
+ * (e.g. "invalid x-api-key") prefixed with the HTTP status.
+ *
+ * @param cause the error the pass threw
+ * @returns a one-line description of the failure
+ */
+function describeFailure(cause: unknown): string {
+    if (cause instanceof Anthropic.APIError) {
+        const body = cause.error as
+            | { error?: { message?: unknown } }
+            | undefined;
+        const detail = body?.error?.message;
+        const text = typeof detail === "string" ? detail : cause.message;
+        return cause.status !== undefined
+            ? `model request failed (${cause.status}): ${text}`
+            : `model request failed: ${text}`;
+    }
+    return cause instanceof Error ? cause.message : String(cause);
 }
 
 /** Indent each line of a multi-line detail block under its stdout log line. */

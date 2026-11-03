@@ -48,7 +48,6 @@ export function ChatHistory({
     const rows = feedHistoryWithLogEvents(entries);
     return (
         <div className="workflow-log" data-testid="workflow-log">
-            <h3 className="workflow-log-title">AI Activity</h3>
             <ol className="workflow-log-feed">
                 {rows.map((row) => (
                     <li
