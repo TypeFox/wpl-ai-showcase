@@ -41,7 +41,7 @@ export const DEFAULT_SEED = 1;
  * Set HERE at the call site — the workflow itself bakes in no
  * default (WorkflowConfig.model is required), per the 8a handoff (item 5).
  */
-const PLAN_MODEL = "claude-sonnet-5";
+const PLAN_MODEL = "claude-sonnet-5-5";
 
 /**
  * Builds the {@link MessagesClient} the workflow's plan step calls. Injected via
