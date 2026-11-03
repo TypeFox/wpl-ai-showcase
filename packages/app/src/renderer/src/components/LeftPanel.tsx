@@ -1,7 +1,7 @@
 // the left pane: the AI workflow + control surface. This is where the user
-// asks the agent for changes and watches the scripted workflow run. It shows
-// the live connection and the activity feed from the most recent improvement
-// pass (ADR-0025).
+// asks the agent for changes and watches the scripted workflow run. The chat
+// feed and input sit at the bottom; until the first request is sent, the empty
+// space above shows a faint connection status (ADR-0025).
 import { useState } from "react";
 import { useHarness } from "../harness/HarnessProvider";
 import { usePolicySource } from "../shell/policySource";
@@ -19,8 +19,9 @@ const PHASE_LABEL: Record<string, string> = {
 };
 
 /**
- * The left AI workflow + control panel: the live harness connection status and
- * the activity feed for the current pass (ADR-0025).
+ * The left AI workflow + control panel: the activity feed for the current pass
+ * and the request input, with a faint connection status shown until the first
+ * request is sent (ADR-0025).
  */
 export function LeftPanel({
     style,
@@ -39,6 +40,8 @@ export function LeftPanel({
     const [request, setRequest] = useState("");
     const [submitting, setSubmitting] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    // the connection status fills the empty panel until the first request.
+    const [hasSent, setHasSent] = useState(false);
 
     // a pass is "in flight" while the local request is running (covers the gap
     // before the first phase event arrives) OR the harness reports a non-terminal
@@ -59,6 +62,7 @@ export function LeftPanel({
             return;
         }
         setSubmitting(true);
+        setHasSent(true);
         setError(null);
         try {
             const result = await requestImprovement({
@@ -96,16 +100,10 @@ export function LeftPanel({
     return (
         <aside className="left-panel" data-testid="left-panel" style={style}>
             <h1 className="left-panel-title">Warehouse Robotics Sim</h1>
-            <section className="left-panel-section">
-                <h2>Harness</h2> <ConnectionStatus />
-            </section>
-            <section className="left-panel-section">
-                {phase === null ? (
-                    <p className="placeholder">
-                        Ask the agent to improve the policy — the scripted
-                        six-step workflow runs one pass and reports back.
-                    </p>
-                ) : null}
+            <div className="left-panel-spacer">
+                {hasSent ? null : <ConnectionStatus />}
+            </div>
+            <section className="left-panel-chat">
                 <ChatHistory
                     entries={logs}
                     busy={busy}

@@ -6,14 +6,14 @@ import { useHarness } from "../harness/HarnessProvider";
 
 /** Human-readable label per connection status. */
 const STATUS_LABEL = {
-    connecting: "connecting…",
-    connected: "connected ✓",
-    disconnected: "disconnected",
+    connecting: "Connecting to Harness Server…",
+    connected: "Connected to Harness Server ✓",
+    disconnected: "Disconnected from Harness Server",
 } as const;
 
 /**
- * Renders the live harness connection status. This is the tracer's acceptance
- * signal: when the seam works, the page shows "connected ✓".
+ * Renders the live harness connection status as a faint one-liner; the server
+ * URL is available on hover.
  */
 export function ConnectionStatus(): React.JSX.Element {
     const { status, url } = useHarness();
@@ -22,10 +22,9 @@ export function ConnectionStatus(): React.JSX.Element {
             className="harness-status"
             data-testid="harness-status"
             data-status={status}
+            title={url}
         >
-            Harness: {STATUS_LABEL[status]}
-            <br />
-            <small>{url}</small>
+            {STATUS_LABEL[status]}
         </p>
     );
 }

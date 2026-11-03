@@ -50,12 +50,12 @@ describe("ConnectionStatus", () => {
         );
         const el = screen.getByTestId("harness-status");
         expect(el.getAttribute("data-status")).toBe("connecting");
-        expect(el.textContent).toContain("connecting");
+        expect(el.textContent).toContain("Connecting");
 
         act(() => {
             capturedOnStatusChange?.("connected");
         });
         expect(el.getAttribute("data-status")).toBe("connected");
-        expect(el.textContent).toContain("connected");
+        expect(el.textContent).toContain("Connected");
     });
 });
