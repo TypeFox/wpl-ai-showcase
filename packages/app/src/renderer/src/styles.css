@@ -559,6 +559,14 @@ body {
     font-size: 11px;
 }
 
+/* the time a pass finished, shown under its result row */
+.workflow-log-finished {
+    display: block;
+    margin-top: 2px;
+    color: var(--muted);
+    font-size: 11px;
+}
+
 /* the live streamed plan-step text — a transient row above the busy spinner
    that grows token-by-token as `agentDelta` events arrive; it is frozen where it
    stood on cancel and is never persisted into the message history. */

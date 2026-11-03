@@ -1,6 +1,8 @@
 import { describe, expect, test } from "vitest";
 import type { LogEvent } from "wpl-harness-server/protocol";
 import {
+    type FinishedWorkflowResult,
+    feedHistoryWithLogEvents,
     feedRowsWithLogEvents,
     formatFeedTime,
 } from "../src/renderer/src/shell/activityFeed";
@@ -68,5 +70,24 @@ describe("feedRows", () => {
 
     test("returns an empty list for no events", () => {
         expect(feedRowsWithLogEvents([])).toEqual([]);
+    });
+});
+
+describe("feedHistoryWithLogEvents", () => {
+    test("stamps result rows with the time the pass finished", () => {
+        const finishedAt = new Date(2026, 6, 20, 14, 5, 9).getTime();
+        const result = {
+            reportText: "throughput improved",
+            finishedAt,
+        } as FinishedWorkflowResult;
+        const rows = feedHistoryWithLogEvents([log({ at: 0 }), result]);
+        expect("finishedAt" in rows[0]).toBe(false);
+        expect(rows[1]).toEqual({
+            key: "1",
+            kind: "result",
+            level: "info",
+            message: "throughput improved",
+            finishedAt: "14:05:09",
+        });
     });
 });

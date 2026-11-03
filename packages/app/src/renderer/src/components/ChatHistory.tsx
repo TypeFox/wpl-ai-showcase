@@ -1,6 +1,8 @@
 import { useEffect, useRef } from "react";
-import type { LogEvent, WireWorkflowResult } from "wpl-harness-server/protocol";
-import { feedHistoryWithLogEvents } from "../shell/activityFeed";
+import {
+    type FeedEntry,
+    feedHistoryWithLogEvents,
+} from "../shell/activityFeed";
 
 // the scrolling AI-activity feed for one improvement pass (ADR-0025
 // observability). Thin by design: the row shaping + time formatting is the pure
@@ -14,7 +16,8 @@ import { feedHistoryWithLogEvents } from "../shell/activityFeed";
  * diagnostics, apply outcome), auto-scrolled to the latest line so a stalling
  * pass is visible at a glance.
  *
- * @param logs the log events collected for the current pass, oldest first.
+ * @param entries the log events and finished passes, oldest first; finished
+ *   passes end with the time they completed.
  * @param busy whether a pass is still in flight; renders a transient spinner
  *   row at the tail that is removed once the pass completes (never persisted in
  *   the feed history).
@@ -29,7 +32,7 @@ export function ChatHistory({
     busyMessage = "Working...",
     streamingText = "",
 }: {
-    readonly entries: readonly (LogEvent | WireWorkflowResult)[];
+    readonly entries: readonly FeedEntry[];
     readonly busy?: boolean;
     readonly busyMessage?: string;
     readonly streamingText?: string;
@@ -65,6 +68,14 @@ export function ChatHistory({
                             <pre className="workflow-log-detail">
                                 {row.detail}
                             </pre>
+                        ) : null}
+                        {row.finishedAt !== undefined ? (
+                            <span
+                                className="workflow-log-finished"
+                                data-testid="workflow-log-finished"
+                            >
+                                finished at {row.finishedAt}
+                            </span>
                         ) : null}
                     </li>
                 ))}

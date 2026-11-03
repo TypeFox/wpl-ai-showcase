@@ -13,7 +13,6 @@ import {
 } from "wpl-harness-client";
 import type {
     HarnessState,
-    LogEvent,
     RequestImprovementParams,
     ScenarioConfig,
     SpeedConfig,
@@ -21,6 +20,7 @@ import type {
     WirePolicyDiagnostic,
     WorkflowPhaseName,
 } from "wpl-harness-server/protocol";
+import type { FeedEntry } from "../shell/activityFeed";
 import { resolveHarnessUrl } from "./resolveHarnessUrl";
 
 // the single owner of the harness WebSocket seam for the renderer (ADR-0017).
@@ -64,7 +64,7 @@ export interface HarnessContextValue {
      * The observability lines pushed during improvement passes, oldest first.
      * Feeds the left-panel activity feed so a stalling pass is visible.
      */
-    readonly logs: readonly (LogEvent | WireWorkflowResult)[];
+    readonly logs: readonly FeedEntry[];
     /**
      * The plan-step model's streamed assistant text for the in-flight pass, or
      * the empty string when none is streaming. Grows token-by-token as
@@ -141,9 +141,7 @@ export function HarnessProvider({
     const [window, setWindow] = useState<TickWindow | undefined>(undefined);
     const [state, setState] = useState<HarnessState | undefined>(undefined);
     const [phase, setPhase] = useState<WorkflowPhaseName | null>(null);
-    const [logs, setLogs] = useState<
-        readonly (LogEvent | WireWorkflowResult)[]
-    >([]);
+    const [logs, setLogs] = useState<readonly FeedEntry[]>([]);
     const [streamingText, setStreamingText] = useState("");
     const [applyError, setApplyError] = useState<
         readonly WirePolicyDiagnostic[] | null
@@ -282,7 +280,9 @@ export function HarnessProvider({
                 // for the pass then grow it token-by-token off the event stream.
                 setStreamingText("");
                 const result = await client.requestImprovement(params);
-                setLogs((prev) => [...prev, result].slice(-MAX_FEED_LINES));
+                // stamp the finish time so the feed can show when the pass ended.
+                const finished = { ...result, finishedAt: Date.now() };
+                setLogs((prev) => [...prev, finished].slice(-MAX_FEED_LINES));
                 return result;
             },
             cancelImprovement: () => {

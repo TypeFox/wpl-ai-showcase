@@ -4,6 +4,18 @@ import type { LogEvent, WireWorkflowResult } from "wpl-harness-server/protocol";
 // the .tsx component so the row shaping and time formatting stay unit-testable
 // without a DOM.
 
+/**
+ * A finished improvement pass as held in the feed: the wire result plus the
+ * client wall-clock time (epoch ms) at which the pass resolved.
+ */
+export interface FinishedWorkflowResult extends WireWorkflowResult {
+    /** Epoch milliseconds when the pass finished, stamped on the client. */
+    readonly finishedAt: number;
+}
+
+/** One entry in the activity feed: a pushed log line or a finished pass. */
+export type FeedEntry = LogEvent | FinishedWorkflowResult;
+
 /** One rendered feed row: a stable key, wall-clock time, level, and text. */
 export interface FeedRow {
     /** Stable React key for the row. */
@@ -16,6 +28,8 @@ export interface FeedRow {
     readonly message: string;
     /** Optional multi-line detail (diagnostics text, etc.). */
     readonly detail?: string;
+    /** Local `HH:MM:SS` the pass finished; set only on result rows. */
+    readonly finishedAt?: string;
 }
 
 /**
@@ -67,11 +81,13 @@ function isLogEvent(obj: unknown): obj is LogEvent {
  * Shape the pushed log events into renderable feed rows, oldest first. The key
  * combines the index with the timestamp so repeated identical lines stay stable.
  *
- * @param logs the log events collected for the current pass.
+ * Result rows carry the formatted time the pass finished.
+ *
+ * @param logs the log events and finished passes, oldest first.
  * @returns the rows to render in the activity feed.
  */
 export function feedHistoryWithLogEvents(
-    logs: readonly (LogEvent | WireWorkflowResult)[],
+    logs: readonly FeedEntry[],
 ): readonly FeedRow[] {
     const rows: FeedRow[] = [];
     for (let i = 0; i < logs.length; i += 1) {
@@ -92,6 +108,7 @@ export function feedHistoryWithLogEvents(
                 kind: "result",
                 level: "info",
                 message: log.reportText,
+                finishedAt: formatFeedTime(log.finishedAt),
             });
         }
     }
