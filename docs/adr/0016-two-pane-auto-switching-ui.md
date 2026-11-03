@@ -12,4 +12,4 @@ A three-pane layout showing sim and editor side-by-side is the obvious way to "s
 
 ## Consequences
 
-The metrics/diagnostics overlay lives on the sim view only and disappears when the pane shows the editor (editor stays clean = just the policy). Startup loads the default policy with the sim **already running** (no cold start — the first thing a viewer sees is the thing working). This binds the UI tightly to the six-step workflow phases (ADR-0013).
+The metrics/diagnostics overlay lives on the sim view only and disappears when the pane shows the editor (editor stays clean = just the policy). Startup loads the default policy with the sim **at its initial state, not running**: the first frame is visible immediately, and the presenter starts the run with Run. (This revises the original "already running" startup: an untouched initial frame lets the presenter frame the demo before anything moves.) The sim view's status line reports where the run stands (initial state, running, paused) and flags a lost harness connection or missing WebGPU as an error. This binds the UI tightly to the six-step workflow phases (ADR-0013).

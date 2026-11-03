@@ -177,7 +177,8 @@ export class HarnessSession {
 
     /**
      * Compile and install the shipped default policy so the sim has behavior from
-     * the first tick (acceptance: default loads at startup, sim already running).
+     * the first tick (default loads at startup; the sim waits idle at its initial
+     * state until a run starts, ADR-0016).
      * Async because compilation runs the Langium services; the server awaits this
      * before accepting connections. Idempotent-safe to await once per session.
      *

@@ -16,6 +16,13 @@ let applyResult: ApplyPolicyResult = { ok: true };
 const STATE = {
     status: "running",
     tick: 0,
+    robots: [],
+    inbound: [],
+    putAway: 0,
+    storage: [],
+    delivered: 0,
+    expired: 0,
+    totalFulfillmentLatency: 0,
     seed: 1,
     tickIntervalMs: 250,
     scenario: {

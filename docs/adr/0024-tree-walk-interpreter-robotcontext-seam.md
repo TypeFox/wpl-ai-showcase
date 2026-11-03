@@ -28,7 +28,7 @@ The interpreter depends only on a narrow **`RobotContext` interface** — the si
 
 ## Refactor cut line
 
-The interpreter replaces **only the decision** — the hardcoded priority ladder (survival → fulfillment → put-away in `stepRobot`, and the fulfillment-then-put-away ordering in `assignWork`) is deleted and re-expressed as the shipped **default `.wpl`**, which loads at startup with the sim already running and doubles as a golden regression test. Every sim **primitive** stays: `goTo` path-caching, arrival mechanics (`arriveAt*`), spawning, battery drain, `findStock`/`nearestDropoff`/etc. Actions and queries on `RobotContext` are thin wrappers over these existing ops. A full rewrite of the 1452-line sim around the interpreter was rejected — too large a blast radius on working, ADR-pinned deterministic behavior (ADR-0008, ADR-0009).
+The interpreter replaces **only the decision** — the hardcoded priority ladder (survival → fulfillment → put-away in `stepRobot`, and the fulfillment-then-put-away ordering in `assignWork`) is deleted and re-expressed as the shipped **default `.wpl`**, which loads at startup (sim at its initial state, see ADR-0016) and doubles as a golden regression test. Every sim **primitive** stays: `goTo` path-caching, arrival mechanics (`arriveAt*`), spawning, battery drain, `findStock`/`nearestDropoff`/etc. Actions and queries on `RobotContext` are thin wrappers over these existing ops. A full rewrite of the 1452-line sim around the interpreter was rejected — too large a blast radius on working, ADR-pinned deterministic behavior (ADR-0008, ADR-0009).
 
 ## Relationship to ADR-0022 (dispatch semantics unchanged)
 

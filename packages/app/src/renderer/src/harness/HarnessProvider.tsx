@@ -156,8 +156,24 @@ export function HarnessProvider({
             onStatusChange: (next) => {
                 setStatus(next);
                 if (next === "connected") {
-                    // confirm the request/response round-trip once connected.
-                    void client.getState();
+                    // load the current frame so the sim shows its initial
+                    // state before (or without) a run producing ticks. A
+                    // failure here surfaces as the disconnected status instead.
+                    void client
+                        .getState()
+                        .then((initial) => {
+                            setRunning(initial.status === "running");
+                            setState(initial);
+                            setWindow(
+                                (prevWindow) =>
+                                    prevWindow ?? {
+                                        prev: initial,
+                                        current: initial,
+                                        at: performance.now(),
+                                    },
+                            );
+                        })
+                        .catch(() => {});
                 }
             },
         });
@@ -253,7 +269,18 @@ export function HarnessProvider({
                 void clientRef.current?.resetRun().then(applyState);
             },
             reseed: () => {
-                void clientRef.current?.reseed().then(setState);
+                void clientRef.current?.reseed().then((next) => {
+                    setState(next);
+                    // an idle reseed rebuilds the initial frame without a
+                    // tick, so show the new layout directly.
+                    if (next.status === "idle") {
+                        setWindow({
+                            prev: next,
+                            current: next,
+                            at: performance.now(),
+                        });
+                    }
+                });
             },
             setScenario: (config) => {
                 // apply the staged dials, then restart so changes to robots,

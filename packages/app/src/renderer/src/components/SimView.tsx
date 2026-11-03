@@ -6,6 +6,7 @@ import {
     projectRobotLabels,
     type RobotView,
 } from "../sim/simRender";
+import { type GpuStatus, simStatusLine } from "../sim/simStatus";
 import { WebGpuSimRenderer } from "../sim/webgpuRenderer";
 import { MetricsOverlay } from "./MetricsOverlay";
 import { PresenterControls } from "./PresenterControls";
@@ -16,15 +17,6 @@ import type { GridDims, RobotState } from "wpl-harness-server/protocol";
 // seam; this view interpolates between the last two ticks each animation frame
 // so motion looks continuous, and exposes a Run/Pause control. It degrades
 // gracefully (a status label, no throw) wherever WebGPU is unavailable.
-
-type GpuStatus = "initializing" | "ready" | "unavailable" | "error";
-
-const STATUS_LABEL: Record<GpuStatus, string> = {
-    initializing: "Initializing WebGPU…",
-    ready: "Simulation ready",
-    unavailable: "WebGPU unavailable in this environment",
-    error: "WebGPU initialization failed",
-};
 
 /** Fallback tick duration (ms) before the first snapshot carries the real one. */
 const DEFAULT_TICK_DURATION_MS = 250;
@@ -76,6 +68,7 @@ export function SimView({ simRun }: { simRun: SimRun }): React.JSX.Element {
     // sim controls are usable only when connected and not locked by a running
     // AI pass (a pass restarts the sim, so mid-pass poking would race it).
     const interactive = connection === "connected" && !busy;
+    const statusLine = simStatusLine(status, connection, state);
 
     // keep the latest tick window in a ref so the animation loop reads it
     // without re-subscribing the rAF callback on every tick.
@@ -308,8 +301,13 @@ export function SimView({ simRun }: { simRun: SimRun }): React.JSX.Element {
                     onSetScenario={setScenario}
                 />
             ) : null}
-            <div className="sim-status" data-testid="sim-status">
-                {STATUS_LABEL[status]}
+            <div
+                className="sim-status"
+                data-testid="sim-status"
+                data-tone={statusLine.tone}
+                role={statusLine.tone === "error" ? "alert" : "status"}
+            >
+                {statusLine.label}
             </div>
         </div>
     );

@@ -156,6 +156,15 @@ body {
     color: var(--muted);
 }
 
+/* a blocking problem (no harness connection, no WebGPU) stands out from the
+   faint run status, matching the inline compile error color. */
+.sim-status[data-tone="error"] {
+    padding: 4px 8px;
+    color: #f5764c;
+    background: rgba(0, 0, 0, 0.55);
+    border-radius: 4px;
+}
+
 /* inline compile error when a restart's editor draft was rejected (last-good
    stays live, ADR-0015). Sits just under the top-left controls, over the sim. */
 .sim-apply-error {
