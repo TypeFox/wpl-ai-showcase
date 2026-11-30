@@ -1,10 +1,9 @@
 # Warehouse Robotics Simulation
 
-A showcase demonstrating an AI agent that reasons in warehouse-operations terms, reads live simulation telemetry, and edits a Langium DSL to change how a fleet of robots behaves.
-Behavior is driven Warehouse Policy Language (WPL), which defines guarded rules with logic to apply generally to all robots.
-The application is available as an Electron app or regular web-app, in both cases backed by a server which is connected to via websocket.
-The server holds the harness implementation for LLM interactions when the user requests a change to the policy driving the simulation.
-Lastly, the simulation itself (although capable of being driven headlessly) is visualized in a WebGPU visual to get a sense of how things are running (as can be seen below).
+A showcase of an AI agent that reads live telemetry from a warehouse simulation and edits a Langium DSL to change how a fleet of robots behaves.
+The robots follow the Warehouse Policy Language (WPL), a set of guarded rules every robot applies.
+The app runs as an Electron or web app, both connected over WebSocket to a server that runs the simulation and the AI harness.
+The simulation is rendered in 3D with WebGPU, as shown below.
 
 ![Standard simulation running with 8 robots, receiving and delivering orders per the default WPL program. On the left, an ongoing AI request to improve the DSL can be seen.](wpl-cap.gif)
 
@@ -13,7 +12,7 @@ Lastly, the simulation itself (although capable of being driven headlessly) is v
 The app is split into two halves:
 
 - **Left: the AI workflow & control panel.** You ask for something in plain
-  language (e.g. _"orders are expiring — improve delivery"_). The AI collects data from  the running system, reasons about it, and rewrites the policy.
+  language (e.g. _"orders are expiring — improve delivery"_). The AI collects data from the running system, reasons about it, and rewrites the policy.
 - **Right: simulation + editor**. This area can show either the **3D warehouse simulation** or the **Monaco policy editor**, with a metrics + diagnostics overlay. The pane allows the user to switch between the simulation or the editor as needed. When the underlying AI wants to make changes to the simulation, the interface is locked and switched as needed.
 
 The overall aspect here is that a harnessed AI is made capable in WPL's syntax and semantics, with respect to a running simulation.
@@ -24,24 +23,31 @@ We provide tools so that the model, through the harness, can observe simulation 
 ### The Policy DSL (WPL)
 
 An overall rule language that governs all robots.
-Each robot evaluates the rule set every tick to  decide its own next action.
+Each robot evaluates the rule set every tick to decide its own next action.
 Actions are then decided by each robot evaluating those rules, in the context of its environment, independently of other robots.
 
-Here's an example of a WPL program with 3 rules: one while running, one while fulfilling orders, and a default:
+Rules are checked in order and the first matching guard wins.
+Here's an example WPL program with 3 rules: one for low battery, one for claiming orders, and a default:
 
 ```wpl
-rule survive:
-  when battery < 20%
-  then match nearestFreeCharger() {
-    none:      { wait() }
-    value(c):  { goTo(c); charge() }
-  }
+rule "seek charger when low" when currentCharge() < 0.3 {
+    if (reserveCharger()) {
+        charge()
+    } else {
+        yield
+    }
+}
 
-rule fulfill-urgent:
-  when idle and pendingOrderCount() > 0
-  then claim(nearestExpiringOrder())
+rule "claim order" when !hasOrder() and pendingOrderCount() > 0 {
+    match getStockedOrder() {
+        none => { yield }
+        value(o: Order) => { claimOrder(o) }
+    }
+}
 
-default: park()
+default {
+    park()
+}
 ```
 
 The policy is ultimately compiled to a strategy artifact that the simulation reads.
@@ -74,11 +80,11 @@ The app itself drives this procedure, but the agent is free to reason and work w
 
 Overall, the loop has the following features:
 
-- Default integration with Anthropic as the provider (but can be changed)
+- Calls the Claude API directly through a purpose-built agent loop (ADR-0012)
 - Small, sim-specific tool surface: `getTelemetrySummary`, `queryTelemetry`,
   `readPolicy`, `writePolicy`, `getDiagnostics`, `applyAndRestart`,
   `getDocumentation`.
-- A bounded self-correction loop. This give the agent a fixed number of turns to correct for diagnostics and other issues, before returning a policy (or failing to do so)
+- A bounded self-correction loop. This gives the agent a fixed number of turns to correct for diagnostics and other issues, before returning a policy (or failing to do so)
 
 ## Tech Stack
 
@@ -94,20 +100,23 @@ Requires Node.js (see [`.nvmrc`](./.nvmrc)) for the current pinned version.
 
 ```bash
 npm install               # install all workspace dependencies
-npm run build             # tsc -b, then build every workspace
+npm run build             # generate the Langium parser, tsc -b, then bundle the extension
+npm run build:core        # build only the core packages (language, cli, extension, harness)
+npm run build:app         # build only wpl-app
 npm run lint              # oxlint across the whole repo
 npm run format            # biome format check
 npm run format:fix        # biome format, applied in place
+npm run knip              # dead code and unused dependency check
 npm test                  # run the vitest suites across workspaces
-npm run dev -w wpl-app    # launch the Electron app (two-pane shell)
+npm start                 # launch the Electron app (alias for npm run dev -w wpl-app)
 npm run dev:web -w wpl-app  # launch the web target via Vite
 ```
 
-`npm run dev -w wpl-app` opens the two-pane shell: the left AI/control panel and
+`npm start` opens the two-pane shell: the left AI/control panel and
 the right tabbed surface toggling between the 3D simulation (a WebGPU canvas)
 and the Monaco policy editor.
 
-The AI workflow calls the Anthropic API, so be sure to set `ANTHROPIC_API_KEY` before proceeding (the harness will attempt to load a `.env` via dotenvx) before triggering an AI request.
+The AI workflow calls the Anthropic API, so set `ANTHROPIC_API_KEY` before triggering an AI request (the harness also loads a `.env` via dotenvx).
 
 Linting is done with [Oxlint](https://oxc.rs/docs/guide/usage/linter), which is run in a single pass from root with `npm run lint`.
 
@@ -126,13 +135,13 @@ Everything is laid out as npm workspaces in a monorepo, with each package focuse
 | `packages/ls-worker/`         | `ls-worker`: WPL language server bundled as a standalone worker for the in-browser Monaco editor |
 | `packages/cli/`               | `wpl-cli`: command-line entry to the DSL toolchain              |
 | `packages/extension/`         | `wpl-language-extension`: the VS Code extension (displayName: `warehouse-policy-language`) |
-| `docs/`                       | Technical docs; `docs/adr/` holds the decision records, `docs/DEVLOG-OVERVIEW/` is a devlog write-up |
+| `docs/`                       | Technical docs: `adr/` holds the decision records, `DEVLOG-OVERVIEW.md` is a devlog write-up, `RFP.md` is the original request for proposal |
 
 ## How This Was Built
 
 **[docs/DEVLOG-OVERVIEW](./docs/DEVLOG-OVERVIEW.md)** documents the *techniques* behind this project. It goes over how a customer request turns into a design, how that was decomposed and executed on.
 
-## Application Design Records
+## Architecture Decision Records
 
 Decisions that constrain application design are deliberately recorded in
 **[docs/adr/](./docs/adr/index.md)**. Please refer to these when modifying an
