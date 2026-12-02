@@ -29,7 +29,7 @@ Actions are then decided by each robot evaluating those rules, in the context of
 Rules are checked in order and the first matching guard wins.
 Here's an example WPL program with 3 rules: one for low battery, one for claiming orders, and a default:
 
-```wpl
+```python
 rule "seek charger when low" when currentCharge() < 0.3 {
     if (reserveCharger()) {
         charge()
